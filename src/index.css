@@ -1,0 +1,399 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #081826;
+  --p: #0b1f31;
+  --c1: #0f2536;
+  --c2: #173246;
+  --ln: #1d3a4c;
+  --ink: #e6f4f5;
+  --mute: #8fb0b8;
+  --pu: #0b7f86;
+  --pu2: #3ddbd0;
+  --gr: #34e0a1;
+  --rd: #ff5f6d;
+  box-sizing: border-box;
+  color-scheme: dark;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+body {
+  margin: 0;
+  background: radial-gradient(800px 400px at 50% -100px, rgba(11, 127, 134, 0.28), transparent) no-repeat, var(--bg);
+  color: var(--ink);
+  font: 400 15px/1.45 'Inter', system-ui, sans-serif;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* Typography */
+.font-display, .heading-font {
+  font-family: "Bricolage Grotesque", 'Inter', system-ui, sans-serif;
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--c2);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--pu);
+}
+
+/* Hide scrollbar utility */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Top blockchain marquee chain */
+.chain {
+  position: relative;
+  z-index: 2;
+  overflow: hidden;
+  padding: 12px 0 6px;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+}
+.track {
+  display: flex;
+  width: max-content;
+  animation: slide 35s linear infinite;
+}
+.track:hover {
+  animation-play-state: paused;
+}
+.blk {
+  position: relative;
+  background: var(--c1);
+  border: 1px solid var(--ln);
+  border-radius: 10px;
+  padding: 8px 14px;
+  margin-right: 34px;
+  min-width: 175px;
+  animation: pulse 3.2s ease-in-out infinite;
+  display: inline-block;
+}
+.blk::after {
+  content: "";
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  width: 34px;
+  height: 2px;
+  background: var(--pu2);
+  opacity: 0.6;
+}
+.blk b {
+  display: block;
+  font-size: 13px;
+  color: #fff;
+}
+.blk span {
+  font: 12px ui-monospace, 'JetBrains Mono', monospace;
+  color: var(--pu2);
+}
+
+@keyframes slide {
+  to {
+    transform: translateX(-50%);
+  }
+}
+@keyframes pulse {
+  50% {
+    border-color: var(--pu2);
+    box-shadow: 0 0 18px -6px var(--pu2);
+  }
+}
+
+/* 3D Coin & Holographic Lighting */
+.coinhost {
+  width: var(--s);
+  height: var(--s);
+  margin: 6px auto 26px;
+  flex: none;
+}
+.cw {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  perspective: 800px;
+  animation: cfl 4.2s ease-in-out infinite;
+}
+.cw::before {
+  content: "";
+  position: absolute;
+  inset: -25%;
+  background: radial-gradient(circle, rgba(61, 219, 208, 0.5), transparent 62%);
+  filter: blur(8px);
+  pointer-events: none;
+}
+.cw::after {
+  content: "";
+  position: absolute;
+  left: 16%;
+  right: 16%;
+  bottom: -22%;
+  height: 12%;
+  border-radius: 50%;
+  background: radial-gradient(rgba(61, 219, 208, 0.6), transparent 70%);
+  animation: csh 4.2s ease-in-out infinite;
+  pointer-events: none;
+}
+.cn {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  animation: csp 8s linear infinite;
+}
+.ce {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: #0b6670;
+}
+.ce.o {
+  background: #2aa8a8;
+}
+.cf {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  font: 800 calc(var(--s) * 0.38) 'Inter', sans-serif;
+  color: #fff;
+  text-shadow: 0 2px 0 #063d48, 0 0 18px rgba(61, 219, 208, 0.85);
+  background: radial-gradient(circle at 32% 28%, #c8fff7 0, #3ddbd0 28%, #0b6670 62%, #063d48 100%);
+  box-shadow: inset 0 0 0 calc(var(--s) * 0.035) rgba(255, 255, 255, 0.4), inset 0 0 0 calc(var(--s) * 0.07) rgba(4, 40, 50, 0.6);
+  transform: translateZ(calc(var(--s) * 0.057));
+  overflow: hidden;
+  letter-spacing: -0.04em;
+}
+.cf.bk {
+  transform: rotateY(180deg) translateZ(calc(var(--s) * 0.057));
+  font-size: calc(var(--s) * 0.24);
+}
+.cf::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: linear-gradient(115deg, transparent 35%, rgba(255, 255, 255, 0.45) 48%, transparent 60%);
+  background-size: 250% 100%;
+  animation: shn 3.5s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes cfl {
+  50% { transform: translateY(-9%); }
+}
+@keyframes csh {
+  50% { transform: scale(0.75); opacity: 0.6; }
+}
+@keyframes csp {
+  from { transform: rotateX(16deg) rotateY(0deg); }
+  to { transform: rotateX(16deg) rotateY(360deg); }
+}
+@keyframes shn {
+  0% { background-position: 150% 0; }
+  60%, 100% { background-position: -50% 0; }
+}
+
+.coinhost[data-s="132"] {
+  position: relative;
+  margin: 36px auto 44px;
+}
+.coinhost[data-s="132"]::before, .coinhost[data-s="132"]::after {
+  content: "";
+  position: absolute;
+  border: 1.5px dashed rgba(61, 219, 208, 0.45);
+  border-radius: 50%;
+  animation: orbit 14s linear infinite;
+  pointer-events: none;
+}
+.coinhost[data-s="132"]::before {
+  inset: -28px;
+}
+.coinhost[data-s="132"]::after {
+  inset: -48px;
+  border-style: dotted;
+  animation-duration: 22s;
+  animation-direction: reverse;
+}
+@keyframes orbit {
+  to { transform: rotate(360deg); }
+}
+
+/* Donut chart for token allocation */
+.donut {
+  width: 116px;
+  height: 116px;
+  border-radius: 50%;
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: conic-gradient(#3ddbd0 0% 38.1%, #ffb347 38.1% 45.2%, #35d68a 45.2% 50.0%, #6c7494 50.0% 100%);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
+}
+.donut::after {
+  content: "21M";
+  display: grid;
+  place-items: center;
+  width: 78px;
+  height: 78px;
+  border-radius: 50%;
+  background: var(--c1);
+  font-weight: 800;
+  font-size: 17px;
+  color: #fff;
+  font-family: "Bricolage Grotesque", sans-serif;
+}
+
+/* Profile Avatar Hexagon & Glow */
+.pavw {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  margin: -56px auto 8px;
+  display: grid;
+  place-items: center;
+  z-index: 1;
+  filter: drop-shadow(0 8px 16px rgba(61, 219, 208, 0.45));
+}
+.pavw::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px dashed rgba(61, 219, 208, 0.5);
+  animation: orbit 16s linear infinite;
+}
+.pavw::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: 50%;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  border-radius: 50%;
+  background: #3ddbd0;
+  box-shadow: 0 0 12px #3ddbd0;
+  transform-origin: 4.5px 59px;
+  animation: orbit 16s linear infinite;
+}
+.pavw .pav {
+  margin: 0;
+  width: 86px;
+  height: 92px;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 3px;
+  clip-path: polygon(50% 0, 93% 25%, 93% 75%, 50% 100%, 7% 75%, 7% 25%);
+  background: conic-gradient(#3ddbd0, #34e0a1, #0b7f86, #3ddbd0);
+}
+.pavw .pav span {
+  border-radius: 0;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  clip-path: polygon(50% 0, 93% 25%, 93% 75%, 50% 100%, 7% 75%, 7% 25%);
+  background: linear-gradient(160deg, #0f2f3e, #081826);
+  font-size: 34px;
+  font-weight: 800;
+  color: #c8fff7;
+  font-family: "Bricolage Grotesque", sans-serif;
+}
+
+/* Small Header Avatar */
+.hd .av {
+  clip-path: polygon(50% 0, 93% 25%, 93% 75%, 50% 100%, 7% 75%, 7% 25%);
+  border-radius: 0;
+  width: 44px;
+  height: 48px;
+  background: linear-gradient(135deg, #3ddbd0, #0b7f86);
+  font: 800 18px "Bricolage Grotesque", sans-serif;
+  color: #04202a;
+  display: grid;
+  place-items: center;
+  text-decoration: none;
+  transition: transform 0.2s;
+}
+.hd .av:hover {
+  transform: scale(1.05);
+}
+
+/* Timeline */
+.ti {
+  position: relative;
+  padding: 0 0 18px 20px;
+  border-left: 2px solid var(--ln);
+}
+.ti:last-child {
+  border-color: transparent;
+  padding-bottom: 0;
+}
+.ti::before {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--c2);
+  border: 2px solid var(--mute);
+}
+.ti.live::before {
+  background: var(--gr);
+  border-color: var(--gr);
+  box-shadow: 0 0 0 4px rgba(52, 224, 161, 0.2);
+}
+.ti.done::before {
+  background: var(--pu2);
+  border-color: var(--pu2);
+}
+
+/* Active bottom nav indicator */
+.bn a.on::before {
+  content: "";
+  position: absolute;
+  top: -10px;
+  left: 28%;
+  right: 28%;
+  height: 3px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #3ddbd0, #34e0a1);
+}
+
+/* Canvas background */
+#net-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+}

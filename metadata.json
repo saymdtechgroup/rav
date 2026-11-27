@@ -1,0 +1,6 @@
+{
+  "name": "uBTC Token Presale",
+  "description": "Interactive presale platform, portfolio projections, and sell-plan calculator for uBTC token.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

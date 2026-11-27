@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Rafique Token Presale</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;800&family=Inter:wght@400;500;600;700;800&display=swap">
+<style>
+:root{--bg:#081826;--p:#0b1f31;--c1:#0f2536;--c2:#173246;--ln:#1d3a4c;--ink:#e6f4f5;--mute:#8fb0b8;--pu:#0b7f86;--pu2:#3ddbd0;--gr:#34e0a1;--rd:#ff5f6d;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:dark}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:radial-gradient(800px 400px at 50% -100px,rgba(11,127,134,.28),transparent) no-repeat,var(--bg);color:var(--ink);font:400 15px/1.45 Inter,system-ui,sans-serif}
+[hidden]{display:none!important}
+button{font-family:inherit;color:inherit}
+.phones{max-width:1220px;margin:0 auto;padding:24px 16px;display:block}
+.screen{display:none;flex-direction:column;background:rgba(11,31,49,.84);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);min-height:calc(100dvh - 48px);border-radius:28px;border:1px solid var(--ln);overflow:hidden}
+.screen.on{display:flex}
+.sb{display:none;justify-content:space-between;padding:14px 22px 4px;font-size:13px;font-weight:600}
+.body{flex:1;padding:14px 16px 18px;display:flex;flex-direction:column}
+@media(min-width:1000px){.phones{display:grid;grid-template-columns:repeat(2,minmax(0,400px));gap:28px;justify-content:center;padding:36px 16px}.screen{display:flex;height:800px;min-height:0;border-radius:38px;box-shadow:0 40px 90px -40px rgba(11,127,134,.55)}.sb{display:flex}.body{overflow-y:auto}}
+.card{background:var(--c1);border:1px solid var(--ln);border-radius:20px;padding:16px;margin-bottom:14px}
+.t{font-size:22px;font-weight:700;text-align:center;margin:10px 0 4px}.sub{color:var(--mute);text-align:center;margin:0 0 16px;font-size:14px}
+h3{font-size:17px;margin:6px 0 12px;display:flex;justify-content:space-between;align-items:center}h3 a{font-size:13px;color:var(--pu2);font-weight:500;text-decoration:none}
+small{color:var(--mute);font-size:12.5px}
+.btn{background:var(--pu);color:#fff;border:0;border-radius:16px;padding:14px 18px;font-weight:600;font-size:16px;cursor:pointer;width:100%}
+.btn:hover{filter:brightness(1.12)}.btn.ghost{background:var(--c2)}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--pu2);outline-offset:2px}
+.steps{display:flex;align-items:center;justify-content:center;gap:0;margin:8px 0 18px}
+.d{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:13px;font-weight:700;background:var(--c2);border:2px solid var(--pu)}
+.d.ok{background:var(--pu)}.d.cur{background:var(--p)}.steps u{width:64px;height:2px;background:var(--pu)}
+.gico{width:46px;height:46px;border-radius:50%;background:var(--c1);border:1px solid var(--ln);display:grid;place-items:center;margin:0 auto;font-size:20px;color:var(--mute)}
+.goal{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--c1);border:1px solid var(--ln);border-radius:16px;padding:14px;margin-bottom:10px;cursor:pointer}
+.goal.on{background:linear-gradient(120deg,#0b7f86,#2aa8a8);border-color:transparent}
+.gi{width:38px;height:38px;border-radius:12px;background:var(--c2);display:grid;place-items:center;font-size:18px;flex:none}.goal.on .gi{background:rgba(255,255,255,.2)}
+.goal b{display:block;font-size:15px}.goal small{display:block}.goal.on small{color:#d6fff9}
+.goal .ck{margin-left:auto;width:24px;height:24px;border-radius:50%;background:#fff;color:var(--pu);display:none;place-items:center;font-size:13px;font-weight:800;flex:none}.goal.on .ck{display:grid}
+.cont{display:flex;align-items:center;justify-content:space-between;margin-top:auto;border-radius:99px;padding:10px 16px}
+.cont i{width:28px;height:28px;border-radius:50%;background:rgba(255,255,255,.2);display:grid;place-items:center;font-style:normal}
+.hd{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.av{width:42px;height:42px;border-radius:50%;background:linear-gradient(135deg,#3ddbd0,#35d6c8);display:grid;place-items:center;font-weight:800}
+.hd div{flex:1}.hd small{display:block}.hd b{font-size:17px}
+.plus{background:var(--pu);border:0;border-radius:99px;padding:9px 16px;font-weight:600;cursor:pointer}
+.bt{display:flex;justify-content:space-between;color:var(--mute);font-size:14px}.bt button{background:none;border:0;cursor:pointer}
+.amt{font-size:32px;font-weight:800;margin-top:4px}.dl{color:var(--gr);font-weight:600;font-size:14px}
+.ch{width:100%;height:auto;display:block;margin:10px 0 6px}
+.tf{display:flex;justify-content:space-between;background:var(--p);border-radius:12px;padding:4px}
+.tf button{flex:1;border:0;background:transparent;color:var(--mute);padding:7px 0;border-radius:9px;font-size:13px;font-weight:600;cursor:pointer}.tf .on{background:var(--pu);color:#fff}
+.note{font-size:12px;color:var(--mute);margin:10px 0 0}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}.s{font-size:13px;color:var(--mute);margin-top:8px}
+.bar{height:8px;background:var(--p);border-radius:9px;overflow:hidden;margin-top:10px}.bar i{display:block;width:62%;height:100%;background:linear-gradient(90deg,#0b7f86,#3ddbd0)}
+.pill{display:inline-block;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:600;background:var(--c2);color:var(--mute)}.pill.live{background:rgba(53,214,138,.15);color:var(--gr)}
+.acc{display:flex;align-items:center;gap:12px;background:var(--c1);border:1px solid var(--ln);border-radius:16px;padding:12px 14px;margin-bottom:10px}
+.ai{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;font-weight:800;flex:none}
+.acc div:nth-child(2){flex:1;min-width:0}.acc b{display:block;font-size:15px}.acc .r{text-align:right}
+.qa{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px}
+.qa button{background:none;border:0;cursor:pointer;font-size:12px;color:var(--mute)}.qa span{display:grid;place-items:center;width:50px;height:50px;margin:0 auto 6px;border-radius:50%;background:var(--c1);border:1px solid var(--ln);font-size:20px}
+.bn{display:flex;justify-content:space-around;background:var(--c1);border-top:1px solid var(--ln);padding:10px 8px;position:sticky;bottom:0}
+.bn a{flex:1;text-align:center;color:var(--mute);text-decoration:none;font-size:12px}.bn a span{display:block;font-size:19px}.bn a.on{color:var(--pu2);font-weight:600}
+.rec{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+.rec .card{margin:0;padding:14px}.rec b{display:block;font-size:15px}.rec small{display:block;min-height:50px;margin:4px 0 8px}
+.rec button{width:34px;height:34px;border-radius:50%;border:0;background:var(--pu);cursor:pointer;font-size:16px}
+.ri{font-size:30px}
+.dn{display:flex;gap:16px;align-items:center}
+.donut{width:116px;height:116px;border-radius:50%;flex:none;display:grid;place-items:center;background:conic-gradient(#3ddbd0 0 53.3%,#35d68a 0 68.3%,#ffb347 0 80.3%,#ff6b8b 0 90.3%,#3fc1ff 0 95.3%,#6c7494 0 100%)}
+.donut::after{content:"30M";display:grid;place-items:center;width:78px;height:78px;border-radius:50%;background:var(--c1);font-weight:800;font-size:17px}
+.lg{flex:1;display:grid;gap:7px;font-size:13px}.lg div{display:flex;justify-content:space-between;gap:6px}.lg span::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;background:var(--c)}.lg b{font-weight:500;color:var(--mute)}
+.tx{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--ln)}.tx:last-child{border:0}.tx div:nth-child(2){flex:1}.tx b{display:block;font-size:14px}.tx .g{color:var(--gr);font-weight:700;font-size:14px;text-align:right}
+details{background:var(--c1);border:1px solid var(--ln);border-radius:14px;padding:12px 14px;margin-bottom:8px}summary{cursor:pointer;font-weight:600;list-style:none;font-size:14px}summary::-webkit-details-marker{display:none}summary::after{content:"+";float:right;color:var(--mute)}details[open] summary::after{content:"–"}details p{color:var(--mute);margin:8px 0 0;font-size:14px}
+.fine{font-size:11.5px;color:var(--mute);margin:6px 2px 0}
+.sheet{position:fixed;inset:0;z-index:50;background:rgba(3,5,12,.7);align-items:flex-end;justify-content:center;display:flex}
+.panel{background:var(--p);border:1px solid var(--ln);border-radius:26px 26px 0 0;width:100%;max-width:460px;max-height:92dvh;overflow-y:auto;padding:18px 16px calc(18px + env(safe-area-inset-bottom,0px))}
+@media(min-width:600px){.sheet{align-items:center}.panel{border-radius:26px}}
+.ph{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.ph b{font-size:18px}.ph button{background:var(--c2);border:0;border-radius:50%;width:34px;height:34px;cursor:pointer}
+.field{background:var(--c1);border-radius:16px;padding:12px 14px;margin-bottom:8px}.fl{display:flex;justify-content:space-between;color:var(--mute);font-size:13px}
+.fr{display:flex;align-items:center;gap:10px;margin-top:4px}.fr input,.fr output{flex:1;min-width:0;background:transparent;border:0;color:var(--ink);font:600 26px Inter,sans-serif;outline:0}.chip{background:var(--p);border-radius:99px;padding:5px 12px;font-weight:600;font-size:14px}
+.inf{display:flex;justify-content:space-between;color:var(--mute);font-size:13px;margin:6px 2px}.inf b{color:var(--ink);font-weight:500}
+label{display:block;font-size:13px;color:var(--mute);margin-bottom:5px}
+.inp{display:flex;align-items:center;background:var(--c1);border-radius:12px;padding:0 12px}.inp input{flex:1;min-width:0;background:transparent;border:0;color:var(--ink);font:500 15px Inter,sans-serif;padding:11px 0;outline:0}.inp span{color:var(--mute);font-size:13px;padding-left:6px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:6px}
+.pl{display:grid;grid-template-columns:1fr 130px 70px;gap:8px;align-items:center;padding:12px 0;border-bottom:1px solid var(--ln)}.pl b{font-size:14px}.pl small{display:block}.pv{text-align:right;font-weight:700}
+.dot{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:6px}
+select{background:var(--c1);color:var(--ink);border:1px solid var(--ln);border-radius:8px;padding:1px 4px;font:inherit}
+.split{display:flex;height:12px;border-radius:99px;overflow:hidden;background:var(--c2);margin:14px 0 6px}.split i{display:block;transition:width .3s}
+.pm{font-size:13px;color:var(--mute);min-height:20px;margin:0}.pm.err{color:var(--rd)}
+.row2{display:flex;gap:8px;margin-top:10px}.row2 .btn{padding:12px}
+@media(max-width:460px){.pl{grid-template-columns:1fr 1fr}.pv{text-align:left}}
+
+.goal.off{opacity:.55;cursor:not-allowed}.goal.off small{color:var(--mute)}
+.pill.done{background:rgba(61,219,208,.18);color:var(--pu2)}.acc.lk{opacity:.6}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.demo{display:block;margin:0 0 14px;background:none;border:1px dashed var(--ln);color:var(--mute);border-radius:12px;padding:8px 12px;font-size:12px;cursor:pointer;width:100%}
+.coinhost{width:var(--s);height:var(--s);margin:6px auto 26px;flex:none}
+.cw{position:relative;width:100%;height:100%;perspective:800px;animation:cfl 4.2s ease-in-out infinite}
+.cw::before{content:"";position:absolute;inset:-25%;background:radial-gradient(circle,rgba(61,219,208,.5),transparent 62%);filter:blur(8px)}
+.cw::after{content:"";position:absolute;left:16%;right:16%;bottom:-22%;height:12%;border-radius:50%;background:radial-gradient(rgba(61,219,208,.6),transparent 70%);animation:csh 4.2s ease-in-out infinite}
+.cn{position:absolute;inset:0;transform-style:preserve-3d;animation:csp 8s linear infinite}
+.ce{position:absolute;inset:0;border-radius:50%;background:#0b6670}.ce.o{background:#2aa8a8}
+.cf{position:absolute;inset:0;border-radius:50%;display:grid;place-items:center;backface-visibility:hidden;-webkit-backface-visibility:hidden;font:800 calc(var(--s)*.46) Inter,sans-serif;color:#fff;text-shadow:0 2px 0 #063d48,0 0 18px rgba(61,219,208,.8);background:radial-gradient(circle at 32% 28%,#c8fff7 0,#3ddbd0 28%,#0b6670 62%,#063d48 100%);box-shadow:inset 0 0 0 calc(var(--s)*.035) rgba(255,255,255,.35),inset 0 0 0 calc(var(--s)*.07) rgba(4,40,50,.6);transform:translateZ(calc(var(--s)*.057));overflow:hidden}
+.cf.bk{transform:rotateY(180deg) translateZ(calc(var(--s)*.057));font-size:calc(var(--s)*.27)}
+.cf::after{content:"";position:absolute;inset:0;border-radius:50%;background:linear-gradient(115deg,transparent 35%,rgba(255,255,255,.45) 48%,transparent 60%);background-size:250% 100%;animation:shn 3.5s ease-in-out infinite}
+@keyframes cfl{50%{transform:translateY(-9%)}}@keyframes csh{50%{transform:scale(.75);opacity:.6}}
+@keyframes csp{from{transform:rotateX(16deg) rotateY(0)}to{transform:rotateX(16deg) rotateY(360deg)}}
+@keyframes shn{0%{background-position:150% 0}60%,100%{background-position:-50% 0}}
+@media(prefers-reduced-motion:reduce){.cw,.cn,.cw::after,.cf::after{animation:none!important}.cn{transform:rotateX(16deg) rotateY(-25deg)}}
+
+#net{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
+.phones{position:relative;z-index:1}
+.t,.amt,h3,.ph b,.hd b{font-family:"Bricolage Grotesque",Inter,sans-serif}
+.chain{position:relative;z-index:1;overflow:hidden;padding:16px 0 0;-webkit-mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent);mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent)}
+.track{display:flex;width:max-content;animation:slide 40s linear infinite}
+.blk{position:relative;background:var(--c1);border:1px solid var(--ln);border-radius:10px;padding:8px 14px;margin-right:34px;min-width:170px;animation:pulse 3.2s ease-in-out infinite}
+.blk::after{content:"";position:absolute;left:100%;top:50%;width:34px;height:2px;background:var(--pu2);opacity:.6}
+.blk b{display:block;font-size:13px}.blk span{font:12px ui-monospace,monospace;color:var(--pu2)}
+@keyframes slide{to{transform:translateX(-50%)}}@keyframes pulse{50%{border-color:var(--pu2);box-shadow:0 0 18px -6px var(--pu2)}}
+.coinhost[data-s="132"]{position:relative;margin:44px auto 48px}
+.coinhost[data-s="132"]::before,.coinhost[data-s="132"]::after{content:"";position:absolute;border:1.5px dashed rgba(61,219,208,.45);border-radius:50%;animation:orbit 14s linear infinite}
+.coinhost[data-s="132"]::before{inset:-30px}
+.coinhost[data-s="132"]::after{inset:-52px;border-style:dotted;animation-duration:22s;animation-direction:reverse}
+.coinhost[data-s="132"] .cw::before{z-index:0}
+@keyframes orbit{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.track,.blk,.coinhost::before,.coinhost::after{animation:none!important}}
+
+@media(min-width:1750px){.phones{max-width:1700px;grid-template-columns:repeat(4,minmax(0,380px))}}
+a.av{color:#fff;text-decoration:none}
+.wal{background:var(--c1);border-radius:12px;padding:11px 12px;font:12.5px ui-monospace,monospace;word-break:break-all;color:var(--pu2)}
+.pnet{font:800 32px "Bricolage Grotesque",sans-serif;margin-top:10px;color:var(--gr)}.pnet.neg{color:var(--rd)}
+.tx .pill{font-size:11px}
+
+.phero{position:relative;background:var(--c1);border:1px solid var(--ln);border-radius:22px;overflow:hidden;text-align:center;padding:0 16px 18px;margin-bottom:14px}
+.pban{height:88px;margin:0 -16px;position:relative;background:radial-gradient(circle at 20% 30%,rgba(61,219,208,.55),transparent 55%),radial-gradient(circle at 85% 10%,rgba(52,224,161,.35),transparent 50%),linear-gradient(120deg,#0b6670,#0b2f46)}
+.pban::after{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.07) 1px,transparent 1px);background-size:22px 22px}
+.pav{width:86px;height:86px;margin:-43px auto 10px;border-radius:50%;padding:3px;background:conic-gradient(#3ddbd0,#34e0a1,#0b7f86,#3ddbd0);position:relative;z-index:1;box-shadow:0 10px 30px -8px rgba(61,219,208,.6)}
+.pav span{width:100%;height:100%;border-radius:50%;background:var(--p);display:grid;place-items:center;font:800 34px "Bricolage Grotesque",sans-serif}
+.pn{display:block;font-size:22px}
+.pw{display:inline-flex;align-items:center;gap:8px;margin:8px 0 10px;background:var(--p);border:1px solid var(--ln);border-radius:99px;padding:5px 6px 5px 14px}
+.pw code{font:12.5px ui-monospace,monospace;color:var(--pu2)}.pw button{border:0;background:var(--c2);width:28px;height:28px;border-radius:50%;cursor:pointer}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
+.kpi{background:var(--c1);border:1px solid var(--ln);border-radius:16px;padding:12px 8px;text-align:center}.kpi small{display:block}.kpi b{display:block;font-size:16px;margin-top:2px;font-family:"Bricolage Grotesque",sans-serif}
+.ret{background:linear-gradient(160deg,rgba(11,127,134,.38),var(--c1) 62%);border-color:rgba(61,219,208,.3)}.rl{font-size:13px;color:var(--mute)}
+.lgd{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--mute);margin:8px 0 12px}.lgd span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:3px;margin-right:6px;background:var(--c)}
+.tl{padding:6px 0 2px 6px}
+.ti{position:relative;padding:0 0 18px 20px;border-left:2px solid var(--ln)}.ti:last-child{border-color:transparent;padding-bottom:0}
+.ti::before{content:"";position:absolute;left:-7px;top:2px;width:12px;height:12px;border-radius:50%;background:var(--c2);border:2px solid var(--mute)}
+.ti.live::before{background:var(--gr);border-color:var(--gr);box-shadow:0 0 0 4px rgba(52,224,161,.2)}.ti.done::before{background:var(--pu2);border-color:var(--pu2)}
+.ti .tt{display:flex;justify-content:space-between;align-items:center;gap:8px}.ti .tv{font-weight:700;margin-top:2px}
+.sec{display:flex;gap:10px;align-items:flex-start;background:rgba(61,219,208,.08);border:1px solid rgba(61,219,208,.25);border-radius:14px;padding:12px;font-size:13px;color:var(--mute);margin-bottom:10px}
+.fld{margin-bottom:12px}
+.body>*{flex-shrink:0}
+.ti .tt b{flex:1}.pill{white-space:nowrap}
+.cta2{display:flex;flex-direction:column;gap:8px;border-color:rgba(61,219,208,.35);background:linear-gradient(160deg,rgba(11,127,134,.3),var(--c1))}.cta2 b{font-size:16px}
+
+.bn a{position:relative}.bn a span{display:block;height:24px;margin-bottom:3px}.bn a span svg{display:block;margin:0 auto}
+.bn a.on svg{filter:drop-shadow(0 0 6px rgba(61,219,208,.75))}
+.bn a.on::before{content:"";position:absolute;top:-10px;left:28%;right:28%;height:3px;border-radius:3px;background:linear-gradient(90deg,#3ddbd0,#34e0a1)}
+.qa .qi{color:var(--pu2)}.qa .qi svg{display:block}
+.hd .av{clip-path:polygon(50% 0,93% 25%,93% 75%,50% 100%,7% 75%,7% 25%);border-radius:0;width:46px;height:50px;background:linear-gradient(135deg,#3ddbd0,#0b7f86);font:800 19px "Bricolage Grotesque",sans-serif;color:#04202a}
+.pavw{position:relative;width:112px;height:112px;margin:-56px auto 8px;display:grid;place-items:center;z-index:1;filter:drop-shadow(0 8px 16px rgba(61,219,208,.45))}
+.pavw::before{content:"";position:absolute;inset:0;border-radius:50%;border:1.5px dashed rgba(61,219,208,.5);animation:orbit 16s linear infinite}
+.pavw::after{content:"";position:absolute;top:-3px;left:50%;width:9px;height:9px;margin-left:-4.5px;border-radius:50%;background:#3ddbd0;box-shadow:0 0 12px #3ddbd0;transform-origin:4.5px 59px;animation:orbit 16s linear infinite}
+.pavw .pav{margin:0;width:86px;height:92px;border-radius:0;box-shadow:none;padding:3px;clip-path:polygon(50% 0,93% 25%,93% 75%,50% 100%,7% 75%,7% 25%)}
+.pavw .pav span{border-radius:0;clip-path:polygon(50% 0,93% 25%,93% 75%,50% 100%,7% 75%,7% 25%);background:linear-gradient(160deg,#0f2f3e,#081826);font-size:36px;color:#c8fff7}
+@media(prefers-reduced-motion:reduce){.pavw::before,.pavw::after{animation:none!important}}
+</style>
+</head>
+<body>
+<canvas id="net" aria-hidden="true"></canvas>
+<div class="chain" aria-hidden="true"><div class="track" id="track"></div></div>
+<main class="phones">
+
+<div class="screen" id="goal">
+<div class="sb"><b>9:41</b><span>5G ▮</span></div>
+<div class="body">
+<div class="steps"><i class="d ok">✓</i><u></u><i class="d ok">✓</i><u></u><i class="d cur">3</i></div>
+<div class="coinhost" data-s="132"></div>
+<h1 class="t">Select Your Goal</h1>
+<p class="sub">Choose how you want to join the Rafique presale</p>
+<div id="goals"></div>
+<button class="btn cont" id="cont"><i>✓</i>Continue<i>»</i></button>
+</div><nav class="bn"></nav></div>
+
+<div class="screen" id="home">
+<div class="sb"><b>9:41</b><span>5G ▮</span></div>
+<div class="body">
+<div class="hd"><a class="av" id="hav" href="#profile" aria-label="My details">I</a><div><small id="hello">Hello, Investor</small><b id="hi">Good evening</b></div><button class="plus wbtn">Connect</button></div>
+<div class="card">
+<div class="bt"><span>Total Balance <button id="eye" aria-label="Hide or show balance">👁</button></span><span>›</span></div>
+<div class="row"><div><div class="amt" id="bal">$500</div><div class="dl" id="dl">Current phase</div></div><div class="coinhost" data-s="64" style="margin:0 6px 0 0"></div></div>
+<svg class="ch" viewBox="0 0 300 120" aria-hidden="true"><defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3ddbd0" stop-opacity=".45"/><stop offset="1" stop-color="#3ddbd0" stop-opacity="0"/></linearGradient></defs><path d="M10,100 C40,98 50,92 75,88 S110,76 140,62 S180,40 205,30 S250,18 285,14 L285,120 L10,120Z" fill="url(#ga)"/><path d="M10,100 C40,98 50,92 75,88 S110,76 140,62 S180,40 205,30 S250,18 285,14" fill="none" stroke="#3ddbd0" stroke-width="2.5" stroke-linecap="round"/><circle id="dot" cx="10" cy="100" r="5" fill="#fff" stroke="#3ddbd0" stroke-width="3"/></svg>
+<div class="tf" id="tf"></div>
+<p class="note">Projected value of your <b id="hn">1,000</b> tokens at each price. Not guaranteed.</p>
+</div>
+<div class="card" id="pc"></div>
+<h3>Presale Phases <a href="#insights">View all</a></h3>
+<div id="phs"></div>
+<button class="demo" id="demo"></button>
+<h3>Quick Actions</h3>
+<div class="qa"><button data-open="buy"><span>🛒</span>Buy</button><button data-open="plan"><span>📈</span>Sell plan</button><button data-go="profile"><span class="qi"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 20 7v10l-8 4.5L4 17V7z"/><circle cx="12" cy="10" r="2.6"/><path d="M7.6 17c.8-2.4 2.5-3.6 4.4-3.6s3.6 1.2 4.4 3.6"/><circle cx="20" cy="7" r="1.5" fill="currentColor" stroke="none"/></svg></span>My Details</button><button class="wbtn2"><span>👛</span>Wallet</button></div>
+<p class="fine">Crypto assets are volatile and you can lose everything you put in. The listing price is a target, not a guarantee.</p>
+</div><nav class="bn"></nav></div>
+
+<div class="screen" id="insights">
+<div class="sb"><b>9:41</b><span>5G ▮</span></div>
+<div class="body">
+<h3 style="font-size:22px;margin-top:0">Insights</h3>
+<h3>Recommended for you</h3>
+<div class="rec">
+<div class="card"><b>Buy Phase 1</b><small>Get Rafique at $0.50 before the price rises.</small><div class="row"><button data-open="buy" aria-label="Open buy">→</button><span class="ri">🪙</span></div></div>
+<div class="card"><b>Plan your sales</b><small>Split your tokens across phases and listing.</small><div class="row"><button data-open="plan" aria-label="Open sell plan">→</button><span class="ri">📈</span></div></div>
+</div>
+<h3>Token Allocation <small>30,000,000 total</small></h3>
+<div class="card dn"><div class="donut" role="img" aria-label="Token allocation chart"></div>
+<div class="lg">
+<div><span style="--c:#3ddbd0">Presale</span><b>16M</b></div>
+<div><span style="--c:#35d68a">Liquidity</span><b>4.5M</b></div>
+<div><span style="--c:#ffb347">Community</span><b>3.6M</b></div>
+<div><span style="--c:#ff6b8b">Team (12-mo lock)</span><b>3M</b></div>
+<div><span style="--c:#3fc1ff">Marketing</span><b>1.5M</b></div>
+<div><span style="--c:#6c7494">Reserve</span><b>1.4M</b></div>
+</div></div>
+<h3>Recent Purchases <a href="#insights">Sample data</a></h3>
+<div class="card" style="padding:6px 16px">
+<div class="tx"><span class="ai" style="background:#3ddbd033;color:#3ddbd0">1</span><div><b>Phase 1 purchase</b><small>0x7a3…9f2c</small></div><div class="g">+6,000<small style="display:block">$3,000</small></div></div>
+<div class="tx"><span class="ai" style="background:#35d68a33;color:#35d68a">1</span><div><b>Phase 1 purchase</b><small>0x91b…2d07</small></div><div class="g">+1,000<small style="display:block">$500</small></div></div>
+<div class="tx"><span class="ai" style="background:#3fc1ff33;color:#3fc1ff">1</span><div><b>Phase 1 purchase</b><small>0x4ce…a81e</small></div><div class="g">+250<small style="display:block">$125</small></div></div>
+</div>
+<h3>Roadmap</h3>
+<div class="acc"><div class="ai" style="background:#3ddbd033;color:#3ddbd0">Q4</div><div><b>Presale · 2026</b><small>Three phases at $0.50, $1.50 and $5.00. Contract audit published.</small></div></div>
+<div class="acc"><div class="ai" style="background:#35d68a33;color:#35d68a">Q1</div><div><b>Launch · 2027</b><small>Token claim opens and Rafique lists on DEXs. Planned listing price: $15–$20.</small></div></div>
+<div class="acc"><div class="ai" style="background:#ffb34733;color:#ffb347">Q2</div><div><b>Utility · 2027</b><small>Staking and wallet integrations go live.</small></div></div>
+<div class="acc"><div class="ai" style="background:#3fc1ff33;color:#3fc1ff">Q3</div><div><b>Expansion · 2027</b><small>CEX listings and governance voting.</small></div></div>
+<h3>FAQ</h3>
+<details><summary>How do I buy?</summary><p>Connect your wallet, enter the amount and confirm the transaction. Your Rafique is reserved to your address.</p></details>
+<details><summary>When can I claim my tokens?</summary><p>Claiming opens at launch. The date will be announced on our official channels.</p></details>
+<details><summary>Which currencies are accepted?</summary><p>ETH, USDT and USDC on the supported network.</p></details>
+<p class="fine">Crypto assets are volatile and you can lose everything you put in. This page is not financial advice. Check the smart contract address and audit report before sending funds, and never share your seed phrase.</p>
+</div><nav class="bn"></nav></div>
+
+<div class="screen" id="profile">
+<div class="sb"><b>9:41</b><span>5G ▮</span></div>
+<div class="body">
+<div class="card cta2" id="pfCta"><b>Connect your wallet</b><small>Connect to see your own holdings and returns. The figures below are a demo until then.</small><button class="btn wbtn" style="padding:12px">Connect wallet</button></div>
+<div class="phero"><div class="pban"></div><div class="pavw"><div class="pav"><span id="pfInit">I</span></div></div><b class="pn" id="pfName">Investor</b><div><span class="pw"><code id="pfShort">Not connected</code><button id="pcopy" aria-label="Copy wallet address">⧉</button></span></div><span class="pill" id="pfPill">Not connected</span></div>
+<div class="kpis"><div class="kpi"><small>Tokens held</small><b id="pfTok">1,000</b></div><div class="kpi"><small>Invested</small><b id="pfInv">$500</b></div><div class="kpi"><small>Proj. proceeds</small><b id="pfProj">$0</b></div></div>
+<div class="card ret"><div class="rl">Projected net return</div><div class="pnet" id="pfNet">$0</div><small id="pfPct"></small>
+<div class="split" id="pfBar"></div><div class="lgd"><span style="--c:#35d68a">Phase 2</span><span style="--c:#3ddbd0">Phase 3</span><span style="--c:#ffb347">Listing</span><span style="--c:#3a5568">Not assigned</span></div>
+<div class="inf"><span>Assigned to sale</span><b id="pfAs">1,000</b></div><div class="inf"><span>Not assigned yet</span><b id="pfUn">0</b></div><div class="inf"><span>Cost of assigned tokens</span><b id="pfCost">$500</b></div></div>
+<h3>Your journey <a href="#profile" data-open="plan">Edit plan</a></h3>
+<div class="card"><div class="tl" id="pfList"></div></div>
+<h3>Personal details</h3>
+<div class="card">
+<div class="fld"><label for="pName">Name</label><div class="inp"><input id="pName" type="text" placeholder="Your name" autocomplete="name"></div></div>
+<div class="fld"><label for="pMail">Email (optional)</label><div class="inp"><input id="pMail" type="email" placeholder="you@example.com" autocomplete="email"></div></div>
+<div class="fld"><label>Wallet address</label><div class="wal" id="pfWal">Not connected</div></div>
+<button class="btn" id="psave" style="padding:12px">Save details</button><p class="pm" id="pmsg" role="status"></p></div>
+<div class="sec"><span>🔒</span><span>Never share your seed phrase or private key. Rafique will never ask for it.</span></div>
+<p class="fine">Returns shown here are projections based on your sell plan, the phase prices and the planned listing price. They are not guaranteed, and the price you actually sell at can differ. Your details are saved on this device only (demo).</p>
+</div><nav class="bn"></nav></div>
+
+</main>
+
+<div class="sheet" id="buy" hidden><div class="panel" role="dialog" aria-modal="true" aria-labelledby="bt">
+<div class="ph"><b id="bt">Buy Rafique</b><button data-close aria-label="Close">✕</button></div>
+<div class="field"><div class="fl"><span>You pay</span><span id="usd">≈ $3,000</span></div><div class="fr"><input id="amt" type="number" min="0" step="any" value="1" inputmode="decimal" aria-label="Amount in ETH"><span class="chip">ETH</span></div></div>
+<div class="field"><div class="fl"><span>You receive</span></div><div class="fr"><output id="get">6,000</output><span class="chip">Rafique</span></div></div>
+<div class="inf"><span>Price</span><b id="bp">1 Rafique = $0.50</b></div>
+<div class="inf"><span>Planned listing</span><b>$15–$20</b></div>
+<p class="pm" id="bnote"></p>
+<button class="btn" id="bbtn" style="margin-top:8px">Connect wallet</button>
+<p class="pm" id="msg" role="status" style="margin-top:8px"></p>
+</div></div>
+
+<div class="sheet" id="plan" hidden><div class="panel" role="dialog" aria-modal="true" aria-labelledby="pt">
+<div class="ph"><b id="pt">Sell plan</b><button data-close aria-label="Close">✕</button></div>
+<div class="two"><div><label for="pHold">Tokens you hold</label><div class="inp"><input id="pHold" type="number" min="0" value="1000" inputmode="decimal"><span>Rafique</span></div></div>
+<div><label for="pBuy">Your buy price</label><div class="inp"><input id="pBuy" type="number" min="0" step="any" value="0.5" inputmode="decimal"><span>USD</span></div></div></div>
+<div class="pl"><div><b><i class="dot" style="background:#35d68a"></i>Phase 2</b><small>$1.50 per token</small></div><div class="inp"><input class="pin" data-price="1.5" type="number" min="0" value="500" inputmode="decimal" aria-label="Tokens to sell in Phase 2"><span>tokens</span></div><div class="pv">$750</div></div>
+<div class="pl"><div><b><i class="dot" style="background:#3ddbd0"></i>Phase 3</b><small>$5.00 per token</small></div><div class="inp"><input class="pin" data-price="5" type="number" min="0" value="300" inputmode="decimal" aria-label="Tokens to sell in Phase 3"><span>tokens</span></div><div class="pv">$1,500</div></div>
+<div class="pl"><div><b><i class="dot" style="background:#ffb347"></i>Live listing</b><small><select id="lp" aria-label="Listing price"><option value="15">$15</option><option value="20">$20</option></select> per token</small></div><div class="inp"><input class="pin" id="pL" type="number" min="0" value="200" inputmode="decimal" aria-label="Tokens to sell at listing"><span>tokens</span></div><div class="pv">$3,000</div></div>
+<div class="split" id="split" role="img" aria-label="Share of tokens per sale"></div>
+<div class="inf"><span>Invested</span><b id="dCost">$500</b></div>
+<div class="inf"><span>Projected proceeds</span><b id="dProj">$0</b></div>
+<p class="pm" id="dMsg" role="status"></p>
+<div class="row2"><button class="btn" id="save">Save plan</button><button class="btn ghost" id="reset">Reset</button></div>
+<p class="fine">Projections use the phase prices and the planned listing price. They are not guaranteed, and the price you actually sell at can differ.</p>
+</div></div>
+
+<script>
+(function(){
+function $(i){return document.getElementById(i)}
+function nm(v){v=parseFloat(v);return v>0?v:0}
+function fp(n){return '$'+n.toFixed(2)}
+function fm(n){return '$'+n.toLocaleString('en-US',{maximumFractionDigits:2})}
+function nf(n){return n.toLocaleString('en-US')}
+/* blockchain strip + network */
+var tr=$('track'),hx='0123456789abcdef',hs=[],bh='';
+function rh(){var q='0x';for(var i=0;i<4;i++)q+=hx[Math.random()*16|0];q+='…';for(i=0;i<4;i++)q+=hx[Math.random()*16|0];return q}
+for(var b0=0;b0<8;b0++)hs.push(rh());
+for(var j=0;j<2;j++)for(b0=0;b0<8;b0++)bh+='<div class="blk" style="animation-delay:'+(b0*.4)+'s"><b>Block #'+(19482301+b0).toLocaleString('en-US')+'</b><span>'+hs[b0]+'</span></div>';
+tr.innerHTML=bh;
+var cv=$('net');
+if(cv&&!matchMedia('(prefers-reduced-motion:reduce)').matches){
+var c=cv.getContext('2d'),NP=[],NW,NH;
+function nrs(){NW=cv.width=innerWidth;NH=cv.height=innerHeight}
+nrs();addEventListener('resize',nrs);
+for(var q=0;q<46;q++)NP.push({x:Math.random()*innerWidth,y:Math.random()*innerHeight,vx:(Math.random()-.5)*.3,vy:(Math.random()-.5)*.3});
+(function loop(){c.clearRect(0,0,NW,NH);c.fillStyle=c.strokeStyle='#3ddbd0';
+for(var a=0;a<NP.length;a++){var p=NP[a];p.x+=p.vx;p.y+=p.vy;if(p.x<0||p.x>NW)p.vx*=-1;if(p.y<0||p.y>NH)p.vy*=-1;
+c.globalAlpha=.55;c.beginPath();c.arc(p.x,p.y,2,0,6.3);c.fill();
+for(var d=a+1;d<NP.length;d++){var o=NP[d],dx=p.x-o.x,dy=p.y-o.y,ds=dx*dx+dy*dy;if(ds<19000){c.globalAlpha=.22*(1-ds/19000);c.beginPath();c.moveTo(p.x,p.y);c.lineTo(o.x,o.y);c.stroke()}}}
+requestAnimationFrame(loop)})()}
+/* 3D coin */
+function coin(){var e='';for(var k=0;k<19;k++)e+='<i class="ce'+(k%2?' o':'')+'" style="transform:translateZ(calc(var(--s)*'+((k-9)*0.0062).toFixed(4)+'))"></i>';return '<div class="cw"><div class="cn">'+e+'<div class="cf">R</div><div class="cf bk">30M</div></div></div>'}
+document.querySelectorAll('.coinhost').forEach(function(h){h.style.setProperty('--s',h.dataset.s+'px');h.innerHTML=coin()});
+/* routing + nav */
+var HEX='<path d="M12 2.5 20 7v10l-8 4.5L4 17V7z"/><circle cx="12" cy="10" r="2.6"/><path d="M7.6 17c.8-2.4 2.5-3.6 4.4-3.6s3.6 1.2 4.4 3.6"/><circle cx="20" cy="7" r="1.5" fill="currentColor" stroke="none"/>';
+function IC(p){return '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+p+'</svg>'}
+var S=['goal','home','insights','profile'],NV=[['goal',IC('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>'),'Goal'],['home',IC('<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/>'),'Home'],['insights',IC('<path d="M4 20h16"/><rect x="5" y="12" width="3.2" height="8" rx="1"/><rect x="10.4" y="6" width="3.2" height="14" rx="1"/><rect x="15.8" y="9.5" width="3.2" height="10.5" rx="1"/>'),'Insights'],['profile',IC(HEX),'Profile']];
+document.querySelectorAll('.screen').forEach(function(s){s.querySelector('.bn').innerHTML=NV.map(function(n){return '<a href="#'+n[0]+'"'+(n[0]===s.id?' class="on"':'')+'><span>'+n[1]+'</span>'+n[2]+'</a>'}).join('')});
+var curS='goal';
+function show(){document.querySelectorAll('.screen').forEach(function(s){s.classList.toggle('on',s.id===curS)})}
+function go(h){if(S.indexOf(h)<0)return;curS=h;show();try{history.replaceState(null,'','#'+h)}catch(e){}
+if(innerWidth<1000){scrollTo(0,0)}else{var el=$(h);if(el&&el.scrollIntoView)el.scrollIntoView({behavior:'smooth',block:'nearest'})}}
+function route(){var h='';try{h=location.hash.slice(1)}catch(e){}curS=S.indexOf(h)<0?'goal':h;show()}
+addEventListener('hashchange',route);route();
+document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href^="#"]');if(a){var id=a.getAttribute('href').slice(1);if(S.indexOf(id)>-1){e.preventDefault();go(id)}else if(!id||id==='home'){e.preventDefault();go('goal')}}});
+var hr=new Date().getHours();$('hi').textContent=hr<12?'Good morning':hr<18?'Good afternoon':'Good evening';
+/* phases + goals */
+var PH=[{n:'Phase 1',pr:.5,al:2e6,mx:1e6,c:'#35d68a'},{n:'Phase 2',pr:1.5,al:4e6,mx:6e6,c:'#3ddbd0'},{n:'Phase 3',pr:5,al:10e6,mx:5e7,c:'#3fc1ff'}],cur=0,PCT=62,gi=0;
+function st(i){return i<cur?'done':i===cur?'live':'lock'}
+function fmM(n){return '$'+parseFloat((n/1e6).toFixed(2))+'M'}
+var G=[['⚡','Buy in Phase 1'],['🚀','Buy in Phase 2'],['💎','Buy in Phase 3'],['🔒','Hold until listing','Planned listing price $15–$20'],['📈','Plan my sales','Split your tokens across phases']];
+function gdesc(k){if(k>2)return G[k][2];var p=PH[k],s=st(k);return s==='lock'?'Locked · opens after '+PH[k-1].n+' closes':s==='done'?'Sold out':fp(p.pr)+' per token · '+nf(p.al)+' tokens · Live'}
+function pick(){if(gi<3&&st(gi)!=='live')gi=cur<3?cur:3}
+function goals(){$('goals').innerHTML=G.map(function(g,k){var lk=k<3&&st(k)!=='live';return '<button class="goal'+(k===gi?' on':'')+(lk?' off':'')+'" data-g="'+k+'"'+(lk?' disabled':'')+'><span class="gi">'+(lk?(st(k)==='done'?'✔':'🔒'):g[0])+'</span><span><b>'+g[1]+'</b><small>'+gdesc(k)+'</small></span><span class="ck">✓</span></button>'}).join('')}
+$('goals').addEventListener('click',function(e){var b=e.target.closest('.goal');if(b&&!b.disabled){gi=+b.dataset.g;goals()}});
+$('cont').addEventListener('click',function(){go('home');if(gi===4)setTimeout(function(){openS('plan')},50);else if(gi<3)setTimeout(function(){openS('buy')},50)});
+function renderPhases(){var h='';
+PH.forEach(function(p,i){var s=st(i),pill=s==='live'?'<span class="pill live">Live</span>':s==='done'?'<span class="pill done">Sold out</span>':'<span class="pill">Locked</span>';
+h+='<div class="acc'+(s==='lock'?' lk':'')+'"><div class="ai" style="background:'+p.c+'33;color:'+p.c+'">'+(s==='lock'?'🔒':i+1)+'</div><div><b>'+p.n+' · '+fp(p.pr)+'</b><small>'+(s==='lock'?'Opens after '+PH[i-1].n+' closes · ':'')+nf(p.al)+' tokens</small></div><div class="r">'+pill+'<small style="display:block">Max raise '+fmM(p.mx)+'</small></div></div>'});
+h+='<div class="acc"><div class="ai" style="background:#ffb34733;color:#ffb347">★</div><div><b>Listing</b><small>Planned $15–$20</small></div><div class="r"><span class="pill">'+(cur>2?'Next':'After presale')+'</span></div></div>';
+$('phs').innerHTML=h;var c=$('pc');
+if(cur>2){c.innerHTML='<div class="row"><b>Presale complete</b><span class="pill done">Closed</span></div><div class="bar"><i style="width:100%"></i></div><div class="row s"><span>All 3 phases sold out</span><span>Listing next</span></div>'}
+else{var p=PH[cur];c.innerHTML='<div class="row"><b>'+p.n+'</b><span class="pill live">Live</span></div><div class="bar"><i style="width:'+PCT+'%"></i></div><div class="row s"><span>'+PCT+'% sold · '+fmM(p.mx*PCT/100)+' / '+fmM(p.mx)+'</span><span>Ends in <b id="cd">—</b></span></div><p class="note">'+(cur<2?PH[cur+1].n+' opens only after '+p.n+' closes.':'Listing follows after '+p.n+' closes.')+'</p>'}
+$('demo').textContent=cur>2?'Demo: restart presale':'Demo: close '+PH[cur].n;tick()}
+$('demo').addEventListener('click',function(){cur=cur>2?0:cur+1;pick();goals();bprice();renderPhases();renderProfile()});
+/* balance chart */
+var T=[['P1',.5,10,100],['P2',1.5,75,88],['P3',5,140,62],['$15',15,205,30],['$20',20,285,14]],ti=0,hide=false;
+function bal(){var held=nm($('pHold').value),t=T[ti],v=held*t[1];
+$('bal').textContent=hide?'••••••':fm(v);$('hn').textContent=nf(held);
+$('dl').textContent=ti===0?'Current phase price $0.50':'+'+nf(Math.round((t[1]/.5-1)*100))+'% price vs Phase 1';
+$('dot').setAttribute('cx',t[2]);$('dot').setAttribute('cy',t[3]);
+$('tf').innerHTML=T.map(function(x,k){return '<button data-t="'+k+'"'+(k===ti?' class="on"':'')+'>'+x[0]+'</button>'}).join('')}
+$('tf').addEventListener('click',function(e){var b=e.target.closest('button');if(b){ti=+b.dataset.t;bal()}});
+$('eye').addEventListener('click',function(){hide=!hide;bal()});
+/* countdown */
+var end=Date.now()+5*864e5+3*36e5;
+function tick(){var cdEl=$('cd');if(!cdEl)return;var s=Math.max(0,Math.floor((end-Date.now())/1000));cdEl.textContent=Math.floor(s/86400)+'d '+String(Math.floor(s%86400/3600)).padStart(2,'0')+'h'}
+tick();setInterval(tick,60000);
+/* sheets */
+var lastF=null;
+function openS(id){lastF=document.activeElement;$(id).hidden=false;var c=$(id).querySelector('[data-close]');if(c)c.focus()}
+function closeS(){document.querySelectorAll('.sheet').forEach(function(s){s.hidden=true});if(lastF&&lastF.focus)lastF.focus()}
+document.addEventListener('click',function(e){var o=e.target.closest('[data-open]');if(o){openS(o.dataset.open);return}
+if(e.target.closest('[data-close]')||(e.target.classList&&e.target.classList.contains('sheet'))){closeS();return}
+var g=e.target.closest('[data-go]');if(g)go(g.dataset.go)});
+addEventListener('keydown',function(e){if(e.key==='Escape')closeS()});
+/* wallet */
+var on=false;
+function wsync(){document.querySelectorAll('.wbtn').forEach(function(b){b.textContent=on?'0x7a3…9f2c':'Connect'});$('bbtn').textContent=on?'Buy Rafique':'Connect wallet';renderProfile()}
+function wtog(){on=!on;wsync();$('msg').textContent=on?'Demo wallet connected.':''}
+document.querySelectorAll('.wbtn').forEach(function(b){b.addEventListener('click',wtog)});
+document.querySelector('.wbtn2').addEventListener('click',wtog);
+/* buy */
+var ETH=3000,P=.5,amt=$('amt');
+function calc(){var n=parseFloat(amt.value)||0;$('get').textContent=nf(Math.floor(n*ETH/P));$('usd').textContent='≈ '+fm(n*ETH)}
+function bprice(){var d=cur>2,p=PH[Math.min(cur,2)];P=p.pr;$('bt').textContent=d?'Presale complete':'Buy Rafique · '+p.n;$('bp').textContent='1 Rafique = '+fp(P);$('bnote').textContent=d?'All 3 phases are sold out. Rafique lists after the presale.':'Only the live phase can be bought. '+(cur<2?PH[cur+1].n+' opens after '+p.n+' closes.':'Listing follows after '+p.n+' closes.');$('bbtn').disabled=d;calc()}
+amt.addEventListener('input',calc);bprice();
+$('bbtn').addEventListener('click',function(){if(!on){wtog()}else{$('msg').textContent='Demo only: connect this button to your smart contract to send a real transaction.'}});
+/* profile */
+var WAL='0x7a3F9c1e5B2d48a6C0e91d7B3f4A8c2E9f2c0A1b',PK='rafique-profile';
+function phaseOf(p){return p===.5?'Phase 1':p===1.5?'Phase 2':p===5?'Phase 3':'Custom price'}
+function renderProfile(){
+var held=nm(pH.value),bp=nm(pB.value),cost=held*bp,sum=0,proj=0,costSold=0,bar='',nmv=$('pName').value.trim()||'Investor';
+var meta=[['Sell in Phase 2',1.5,1,'#35d68a'],['Sell in Phase 3',5,2,'#3ddbd0'],['Sell at listing',nm(lp.value),-1,'#ffb347']];
+var tl='<div class="ti done"><div class="tt"><b>Bought · '+phaseOf(bp)+'</b><span class="pill done">Done</span></div><small>'+nf(held)+' tokens × '+fp(bp)+'</small><div class="tv">'+fm(cost)+' invested</div></div>';
+ins.forEach(function(el,k){var q=nm(el.value),m=meta[k],v=q*m[1],cl='',pill,note='';sum+=q;proj+=v;costSold+=q*bp;
+if(m[2]<0){pill='<span class="pill">'+(cur>2?'Next':'Later')+'</span>';note=' · after presale'}
+else{var z=st(m[2]);cl=z==='live'?'live':z==='done'?'done':'';pill=z==='live'?'<span class="pill live">Open</span>':z==='done'?'<span class="pill done">Closed</span>':'<span class="pill">Locked</span>';if(z==='lock')note=' · opens after '+PH[m[2]-1].n+' closes'}
+tl+='<div class="ti '+cl+'"><div class="tt"><b>'+m[0]+'</b>'+pill+'</div><small>'+nf(q)+' tokens × '+fp(m[1])+note+'</small><div class="tv">'+fm(v)+'</div></div>';
+if(held)bar+='<i style="width:'+Math.min(100,q/held*100)+'%;background:'+m[3]+'"></i>'});
+var un=held-sum;
+if(un>0){tl+='<div class="ti"><div class="tt"><b>Not assigned</b></div><small>'+nf(un)+' tokens stay in your wallet</small></div>';if(held)bar+='<i style="width:'+(un/held*100)+'%;background:#3a5568"></i>'}
+$('pfList').innerHTML=tl;$('pfBar').innerHTML=bar;
+var net=proj-costSold,pct=costSold?net/costSold*100:0;
+$('pfTok').textContent=nf(held);$('pfInv').textContent=fm(cost);$('pfProj').textContent=fm(proj);
+$('pfAs').textContent=nf(Math.min(sum,held));$('pfUn').textContent=nf(Math.max(0,un));$('pfCost').textContent=fm(costSold);
+$('pfNet').textContent=(net<0?'−':'+')+fm(Math.abs(net));$('pfNet').className='pnet'+(net<0?' neg':'');
+$('pfPct').textContent=(pct<0?'−':'+')+nf(Math.round(Math.abs(pct)))+'% projected, not guaranteed';
+$('pfName').textContent=nmv;$('pfInit').textContent=nmv.charAt(0).toUpperCase();$('hav').textContent=nmv.charAt(0).toUpperCase();$('hello').textContent='Hello, '+nmv;
+$('pfWal').textContent=on?WAL:'Not connected. Connect your wallet to see your address.';
+$('pfShort').textContent=on?WAL.slice(0,6)+'…'+WAL.slice(-4):'';$('pfShort').parentNode.style.display=on?'':'none';
+$('pfCta').hidden=on;
+var pp=$('pfPill');pp.textContent=on?'Connected':'Not connected';pp.className='pill'+(on?' live':'')}
+$('pcopy').addEventListener('click',function(){var m=$('pmsg');if(!on){m.className='pm err';m.textContent='Connect your wallet first.';return}
+try{navigator.clipboard.writeText(WAL).then(function(){m.className='pm';m.textContent='Address copied.'},function(){m.className='pm err';m.textContent='Copy is not available here.'})}catch(e){m.className='pm err';m.textContent='Copy is not available here.'}});
+$('pName').addEventListener('input',renderProfile);
+$('psave').addEventListener('click',function(){var m=$('pmsg');try{localStorage.setItem(PK,JSON.stringify({n:$('pName').value,e:$('pMail').value}));m.className='pm';m.textContent='Details saved on this device (demo).'}catch(e){m.className='pm err';m.textContent='Could not save here.'}});
+try{var pv=JSON.parse(localStorage.getItem(PK)||'null');if(pv){$('pName').value=pv.n||'';$('pMail').value=pv.e||''}}catch(e){}
+/* plan */
+var pH=$('pHold'),pB=$('pBuy'),lp=$('lp'),ins=document.querySelectorAll('.pin'),dm=$('dMsg'),sp=$('split'),cols=['#35d68a','#3ddbd0','#ffb347'],KEY='rafique-plan';
+function plan(){var hold=nm(pH.value),sum=0,proj=0,h='';
+ins.forEach(function(el,k){var q=nm(el.value),p=el.id==='pL'?nm(lp.value):parseFloat(el.dataset.price),v=q*p;sum+=q;proj+=v;el.closest('.pl').querySelector('.pv').textContent=fm(v);if(hold)h+='<i style="width:'+Math.min(100,q/hold*100)+'%;background:'+cols[k]+'"></i>'});
+sp.innerHTML=h;$('dCost').textContent=fm(hold*nm(pB.value));$('dProj').textContent=fm(proj);
+var left=hold-sum;
+if(left<0){dm.className='pm err';dm.textContent='You planned '+nf(-left)+' more tokens than you hold.'}else{dm.className='pm';dm.textContent=left?nf(left)+' tokens are not assigned to any sale yet.':'All tokens are assigned.'}
+bal();renderProfile()}
+[pH,pB,lp].concat(Array.prototype.slice.call(ins)).forEach(function(el){el.addEventListener('input',plan)});
+$('save').addEventListener('click',function(){try{localStorage.setItem(KEY,JSON.stringify({h:pH.value,b:pB.value,l:lp.value,q:Array.prototype.map.call(ins,function(e){return e.value})}));dm.className='pm';dm.textContent='Plan saved on this device (demo).'}catch(e){dm.className='pm err';dm.textContent='Could not save the plan here.'}});
+$('reset').addEventListener('click',function(){pH.value=1000;pB.value=0.5;lp.value=15;[500,300,200].forEach(function(v,k){ins[k].value=v});plan()});
+try{var sv=JSON.parse(localStorage.getItem(KEY)||'null');if(sv){pH.value=sv.h;pB.value=sv.b;lp.value=sv.l;sv.q.forEach(function(v,k){ins[k].value=v})}}catch(e){}
+plan();
+goals();bprice();renderPhases();renderProfile();
+})();
+</script>
+</body>
+</html>

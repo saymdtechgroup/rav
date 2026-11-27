@@ -1,0 +1,339 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 1. Hardened Reusable Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'Say.mdtechgroup@gmail.com';
+    }
+
+    // 2. Entity Validation Helpers (Eight Pillars)
+    function isValidProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'walletAddress', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'walletAddress',
+          'referredByWallet', 'directSellerWallet', 'authType', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && data.walletAddress is string && data.walletAddress.size() <= 64
+        && (!('referredByWallet' in data) || (data.referredByWallet is string && data.referredByWallet.size() <= 64))
+        && (!('directSellerWallet' in data) || (data.directSellerWallet is string && data.directSellerWallet.size() <= 64))
+        && (!('authType' in data) || (data.authType is string && data.authType.size() <= 16 && data.authType in ['wallet', 'google']))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSellPlan(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'tokensHeld', 'buyPrice', 'boughtPhase',
+          'sellLive', 'sellPhase2', 'sellPhase3', 'sellListing', 'listingPrice', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'walletAddress', 'tokensHeld', 'buyPrice', 'boughtPhase',
+          'sellLive', 'sellPhase2', 'sellPhase3', 'sellPhase4', 'sellListing', 'listingPrice',
+          'directSoldLive', 'directSoldPhase2', 'directSoldPhase3', 'directSoldPhase4', 'directEarningsUSD',
+          'packageTier', 'bonusTokensLocked', 'buybackRoyaltyEarnedUSD',
+          'communityPoolContributedUSD', 'withdrawalFeesPaidUSD',
+          'planLocked', 'planLockedAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && (!('walletAddress' in data) || (data.walletAddress is string && data.walletAddress.size() <= 64))
+        && data.tokensHeld is number && data.tokensHeld >= 0 && data.tokensHeld <= 1000000000
+        && data.buyPrice is number && data.buyPrice >= 0 && data.buyPrice <= 1000000
+        && data.boughtPhase is int && data.boughtPhase >= 0 && data.boughtPhase <= 3
+        && data.sellLive is number && data.sellLive >= 0 && data.sellLive <= (data.tokensHeld * 0.10 + 0.0001)
+        && data.sellPhase2 is number && data.sellPhase2 >= 0
+        && data.sellPhase3 is number && data.sellPhase3 >= 0
+        && (!('sellPhase4' in data) || (data.sellPhase4 is number && data.sellPhase4 >= 0))
+        && data.sellListing is number && data.sellListing >= 0
+        && data.listingPrice is number && data.listingPrice >= 0 && data.listingPrice <= 100000
+        && (!('directSoldLive' in data) || (data.directSoldLive is number && data.directSoldLive >= 0))
+        && (!('directSoldPhase2' in data) || (data.directSoldPhase2 is number && data.directSoldPhase2 >= 0))
+        && (!('directSoldPhase3' in data) || (data.directSoldPhase3 is number && data.directSoldPhase3 >= 0))
+        && (!('directSoldPhase4' in data) || (data.directSoldPhase4 is number && data.directSoldPhase4 >= 0))
+        && (!('directEarningsUSD' in data) || (data.directEarningsUSD is number && data.directEarningsUSD >= 0))
+        && (!('packageTier' in data) || (data.packageTier is string && data.packageTier.size() <= 20 && data.packageTier in ['starter', 'community', 'premium', 'elite']))
+        && (!('bonusTokensLocked' in data) || (data.bonusTokensLocked is number && data.bonusTokensLocked >= 0))
+        && (!('buybackRoyaltyEarnedUSD' in data) || (data.buybackRoyaltyEarnedUSD is number && data.buybackRoyaltyEarnedUSD >= 0))
+        && (!('communityPoolContributedUSD' in data) || (data.communityPoolContributedUSD is number && data.communityPoolContributedUSD >= 0))
+        && (!('withdrawalFeesPaidUSD' in data) || (data.withdrawalFeesPaidUSD is number && data.withdrawalFeesPaidUSD >= 0))
+        && (!('planLocked' in data) || data.planLocked is bool)
+        && (!('planLockedAt' in data) || (data.planLockedAt is string && data.planLockedAt.size() <= 40))
+        && data.updatedAt is timestamp;
+    }
+
+    function isSellPlanLockRespected() {
+      return !existing().get('planLocked', false) || (
+        incoming().get('planLocked', false) == true
+        && incoming().get('planLockedAt', '') == existing().get('planLockedAt', '')
+        && (
+          // Allow automated balance updates only on new token purchase or direct-sale payout
+          incoming().tokensHeld > existing().tokensHeld
+          || incoming().get('directEarningsUSD', 0) > existing().get('directEarningsUSD', 0)
+          || (
+            incoming().sellLive == existing().sellLive
+            && incoming().sellPhase2 == existing().sellPhase2
+            && incoming().sellPhase3 == existing().sellPhase3
+            && incoming().get('sellPhase4', 0) == existing().get('sellPhase4', 0)
+            && incoming().sellListing == existing().sellListing
+            && incoming().listingPrice == existing().listingPrice
+            && incoming().boughtPhase == existing().boughtPhase
+            && incoming().buyPrice == existing().buyPrice
+          )
+        )
+      );
+    }
+
+    function isValidDirectSale(data) {
+      return data.keys().hasAll([
+          'ownerId', 'txHash', 'buyerWallet', 'sellerWallet', 'phaseId', 'phaseName',
+          'totalTokensBought', 'userTokensSold', 'companyTokensSold', 'tokenPrice',
+          'totalUSD', 'userPayoutUSD', 'companyProceedsUSD', 'referralCommissionUSD', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'txHash', 'buyerWallet', 'sellerWallet', 'phaseId', 'phaseName',
+          'totalTokensBought', 'userTokensSold', 'companyTokensSold', 'tokenPrice',
+          'totalUSD', 'userPayoutUSD', 'companyProceedsUSD', 'referralCommissionUSD', 'status', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.txHash is string && data.txHash.size() >= 1 && data.txHash.size() <= 80
+        && data.buyerWallet is string && data.buyerWallet.size() >= 1 && data.buyerWallet.size() <= 64
+        && data.sellerWallet is string && data.sellerWallet.size() >= 1 && data.sellerWallet.size() <= 64
+        && data.phaseId is int && data.phaseId >= 0 && data.phaseId <= 3
+        && data.phaseName is string && data.phaseName.size() >= 1 && data.phaseName.size() <= 40
+        && data.totalTokensBought is number && data.totalTokensBought > 0
+        && data.userTokensSold is number && data.userTokensSold >= 0
+        && data.companyTokensSold is number && data.companyTokensSold >= 0
+        && (data.userTokensSold + data.companyTokensSold) == data.totalTokensBought
+        && data.tokenPrice is number && data.tokenPrice > 0
+        && data.totalUSD is number && data.totalUSD >= 0
+        && data.userPayoutUSD is number && data.userPayoutUSD >= 0
+        && data.companyProceedsUSD is number && data.companyProceedsUSD >= 0
+        && data.referralCommissionUSD is number && data.referralCommissionUSD >= 0
+        && data.status is string && data.status.size() <= 20 && data.status == 'completed'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMLMReferral(data) {
+      return data.keys().hasAll([
+          'ownerId', 'buyerWallet', 'referrerWallet', 'level',
+          'totalInvestedUSD', 'tokensBought', 'commissionEarnedUSD', 'claimed', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'buyerWallet', 'referrerWallet', 'level',
+          'totalInvestedUSD', 'tokensBought', 'commissionEarnedUSD', 'claimed', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.buyerWallet is string && data.buyerWallet.size() >= 1 && data.buyerWallet.size() <= 64
+        && data.referrerWallet is string && data.referrerWallet.size() <= 64
+        && data.level is int && data.level >= 1 && data.level <= 20
+        && data.totalInvestedUSD is number && data.totalInvestedUSD >= 0
+        && data.tokensBought is number && data.tokensBought >= 0
+        && data.commissionEarnedUSD is number && data.commissionEarnedUSD >= 0
+        && data.claimed is bool
+        && data.status is string && data.status.size() <= 20 && data.status in ['active', 'pending']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'ownerId', 'walletAddress', 'txHash', 'type', 'currency',
+          'amountUSD', 'tokensUBTC', 'phaseId', 'phaseName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'walletAddress', 'txHash', 'type', 'currency',
+          'amountUSD', 'tokensUBTC', 'phaseId', 'phaseName',
+          'referrerWallet', 'directSellerWallet', 'note', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.walletAddress is string && data.walletAddress.size() >= 1 && data.walletAddress.size() <= 64
+        && data.txHash is string && data.txHash.size() >= 1 && data.txHash.size() <= 80
+        && data.type is string && data.type.size() <= 24 && data.type in ['buy', 'plan_lock', 'direct_sale', 'withdraw', 'swap']
+        && data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 16
+        && data.amountUSD is number && data.amountUSD >= 0
+        && data.tokensUBTC is number && data.tokensUBTC >= 0
+        && data.phaseId is int && data.phaseId >= 0 && data.phaseId <= 4
+        && data.phaseName is string && data.phaseName.size() >= 1 && data.phaseName.size() <= 40
+        && (!('referrerWallet' in data) || (data.referrerWallet is string && data.referrerWallet.size() <= 64))
+        && (!('directSellerWallet' in data) || (data.directSellerWallet is string && data.directSellerWallet.size() <= 64))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 160))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPresaleConfig(data) {
+      return data.keys().hasAll(['curPhase', 'networkName', 'chainId', 'updatedAt'])
+        && data.keys().hasOnly([
+          'curPhase', 'networkName', 'chainId', 'ubtcContract',
+          'presaleContract', 'usdtContract', 'adminWallet',
+          'depositWallet', 'withdrawalWallet', 'voucherSigner',
+          'minWithdrawalAlertUSD', 'updatedBy', 'updatedAt'
+        ])
+        && data.curPhase is int && data.curPhase >= 0 && data.curPhase <= 4
+        && data.networkName is string && data.networkName.size() >= 1 && data.networkName.size() <= 80
+        && data.chainId is int && data.chainId >= 1
+        && (!('ubtcContract' in data) || (data.ubtcContract is string && data.ubtcContract.size() <= 64))
+        && (!('presaleContract' in data) || (data.presaleContract is string && data.presaleContract.size() <= 64))
+        && (!('usdtContract' in data) || (data.usdtContract is string && data.usdtContract.size() <= 64))
+        && (!('adminWallet' in data) || (data.adminWallet is string && data.adminWallet.size() <= 64))
+        && (!('depositWallet' in data) || (data.depositWallet is string && data.depositWallet.size() <= 64))
+        && (!('withdrawalWallet' in data) || (data.withdrawalWallet is string && data.withdrawalWallet.size() <= 64))
+        && (!('voucherSigner' in data) || (data.voucherSigner is string && data.voucherSigner.size() <= 64))
+        && (!('minWithdrawalAlertUSD' in data) || (data.minWithdrawalAlertUSD is number && data.minWithdrawalAlertUSD >= 0 && data.minWithdrawalAlertUSD <= 100000000))
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 160))
+        && data.updatedAt is timestamp;
+    }
+
+    // 3. Health-check probe doc (strictly read-only ping, never exposes user data)
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // 4. Investor Profiles (Wallet anonymous sessions + Google accounts; List restricted strictly to Admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isSignedIn()
+        && isOwner(userId)
+        && isValidProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isSignedIn()
+        && (isOwner(userId) || isAdmin())
+        && isValidProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'walletAddress', 'referredByWallet', 'directSellerWallet', 'authType', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // Master Gate Subcollection: Sell Plans
+      match /sellPlans/{planId} {
+        allow get: if isValidId(userId) && isValidId(planId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(userId) && isValidId(planId)
+          && isSignedIn()
+          && isOwner(userId)
+          && (exists(/databases/$(database)/documents/users/$(userId)) || existsAfter(/databases/$(database)/documents/users/$(userId)))
+          && isValidSellPlan(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(planId)
+          && isSignedIn()
+          && (isOwner(userId) || isAdmin())
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && isValidSellPlan(incoming(), userId)
+          && (isAdmin() || isSellPlanLockRespected())
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'walletAddress', 'tokensHeld', 'buyPrice', 'boughtPhase',
+            'sellLive', 'sellPhase2', 'sellPhase3', 'sellPhase4', 'sellListing', 'listingPrice',
+            'directSoldLive', 'directSoldPhase2', 'directSoldPhase3', 'directSoldPhase4', 'directEarningsUSD',
+            'packageTier', 'bonusTokensLocked', 'buybackRoyaltyEarnedUSD',
+            'communityPoolContributedUSD', 'withdrawalFeesPaidUSD',
+            'planLocked', 'planLockedAt', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(planId) && isAdmin();
+      }
+    }
+
+    // 5. Direct Buyer Fast-Track Settlements (Immutable once completed)
+    match /directSales/{saleId} {
+      allow get: if isValidId(saleId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(saleId)
+        && isSignedIn()
+        && isValidDirectSale(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(saleId)
+        && isAdmin()
+        && isValidDirectSale(incoming())
+        && existing().status != 'completed';
+      allow delete: if isValidId(saleId) && isAdmin();
+    }
+
+    // 6. MLM Referral Entries (Owner-Scoped Query Enforcement)
+    match /mlmReferrals/{referralId} {
+      allow get: if isValidId(referralId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(referralId)
+        && isSignedIn()
+        && isValidMLMReferral(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(referralId)
+        && isSignedIn()
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && isValidMLMReferral(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().claimed == false
+            && incoming().claimed == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['claimed', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(referralId) && isAdmin();
+    }
+
+    // 7. Immutable Presale Transaction Ledger (Audit & Blockchain Migration Snapshot)
+    match /transactions/{txId} {
+      allow get: if isValidId(txId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(txId)
+        && isSignedIn()
+        && isValidTransaction(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(txId) && isAdmin();
+    }
+
+    // 8. Global Presale Config (Publicly readable active phase/contracts, strictly Admin-only writes)
+    match /config/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if isAdmin();
+      allow create, update: if isValidId(docId)
+        && isAdmin()
+        && isValidPresaleConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+  }
+}

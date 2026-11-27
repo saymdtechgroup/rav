@@ -1,0 +1,277 @@
+{
+  "entities": {
+    "InvestorProfile": {
+      "title": "Investor Profile",
+      "description": "Investor profile keyed by auth UID supporting both Wallet-only anonymous sessions and Google-verified accounts.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "walletAddress": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "referredByWallet": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "directSellerWallet": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "authType": {
+          "type": "string",
+          "enum": ["wallet", "google"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "walletAddress", "createdAt", "updatedAt"]
+    },
+    "SellPlanDoc": {
+      "title": "Sell Plan Allocation",
+      "description": "Investor's phase-wise uBTC sell plan including max 10% live phase cap, one-time irreversible lock, and direct buyer sale counters.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "walletAddress": { "type": "string", "maxLength": 64 },
+        "tokensHeld": { "type": "number" },
+        "buyPrice": { "type": "number" },
+        "boughtPhase": { "type": "integer" },
+        "sellLive": { "type": "number" },
+        "sellPhase2": { "type": "number" },
+        "sellPhase3": { "type": "number" },
+        "sellPhase4": { "type": "number" },
+        "sellListing": { "type": "number" },
+        "listingPrice": { "type": "number" },
+        "directSoldLive": { "type": "number" },
+        "directSoldPhase2": { "type": "number" },
+        "directSoldPhase3": { "type": "number" },
+        "directSoldPhase4": { "type": "number" },
+        "directEarningsUSD": { "type": "number" },
+        "packageTier": {
+          "type": "string",
+          "enum": ["starter", "community", "premium", "elite"]
+        },
+        "bonusTokensLocked": { "type": "number" },
+        "buybackRoyaltyEarnedUSD": { "type": "number" },
+        "communityPoolContributedUSD": { "type": "number" },
+        "withdrawalFeesPaidUSD": { "type": "number" },
+        "planLocked": { "type": "boolean" },
+        "planLockedAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "tokensHeld",
+        "buyPrice",
+        "boughtPhase",
+        "sellLive",
+        "sellPhase2",
+        "sellPhase3",
+        "sellListing",
+        "listingPrice",
+        "updatedAt"
+      ]
+    },
+    "DirectSaleRecord": {
+      "title": "Direct Buyer Fast-Track Sale",
+      "description": "Completed 50/50 queue-capped Direct Buyer Fast-Track order log (no PII).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "txHash": { "type": "string", "maxLength": 80 },
+        "buyerWallet": { "type": "string", "maxLength": 64 },
+        "sellerWallet": { "type": "string", "maxLength": 64 },
+        "phaseId": { "type": "integer" },
+        "phaseName": { "type": "string", "maxLength": 40 },
+        "totalTokensBought": { "type": "number" },
+        "userTokensSold": { "type": "number" },
+        "companyTokensSold": { "type": "number" },
+        "tokenPrice": { "type": "number" },
+        "totalUSD": { "type": "number" },
+        "userPayoutUSD": { "type": "number" },
+        "companyProceedsUSD": { "type": "number" },
+        "referralCommissionUSD": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["completed"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "txHash",
+        "buyerWallet",
+        "sellerWallet",
+        "phaseId",
+        "phaseName",
+        "totalTokensBought",
+        "userTokensSold",
+        "companyTokensSold",
+        "tokenPrice",
+        "totalUSD",
+        "userPayoutUSD",
+        "companyProceedsUSD",
+        "referralCommissionUSD",
+        "status",
+        "createdAt"
+      ]
+    },
+    "MLMReferralEntry": {
+      "title": "MLM Level Referral Entry",
+      "description": "Owner-scoped L1-L20 referral transaction and commission record.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "buyerWallet": { "type": "string", "maxLength": 64 },
+        "referrerWallet": { "type": "string", "maxLength": 64 },
+        "level": { "type": "integer" },
+        "totalInvestedUSD": { "type": "number" },
+        "tokensBought": { "type": "number" },
+        "commissionEarnedUSD": { "type": "number" },
+        "claimed": { "type": "boolean" },
+        "status": {
+          "type": "string",
+          "enum": ["active", "pending"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "buyerWallet",
+        "referrerWallet",
+        "level",
+        "totalInvestedUSD",
+        "tokensBought",
+        "commissionEarnedUSD",
+        "claimed",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PurchaseTransaction": {
+      "title": "Presale Transaction Ledger",
+      "description": "Immutable transaction ledger for buys, plan locks, direct sales, swaps, and withdrawals for audit and future blockchain migration.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "walletAddress": { "type": "string", "maxLength": 64 },
+        "txHash": { "type": "string", "maxLength": 80 },
+        "type": {
+          "type": "string",
+          "enum": ["buy", "plan_lock", "direct_sale", "withdraw", "swap"]
+        },
+        "currency": { "type": "string", "maxLength": 16 },
+        "amountUSD": { "type": "number" },
+        "tokensUBTC": { "type": "number" },
+        "phaseId": { "type": "integer" },
+        "phaseName": { "type": "string", "maxLength": 40 },
+        "referrerWallet": { "type": "string", "maxLength": 64 },
+        "directSellerWallet": { "type": "string", "maxLength": 64 },
+        "note": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "walletAddress",
+        "txHash",
+        "type",
+        "currency",
+        "amountUSD",
+        "tokensUBTC",
+        "phaseId",
+        "phaseName",
+        "createdAt"
+      ]
+    },
+    "PresaleGlobalConfig": {
+      "title": "Global Presale Config",
+      "description": "Admin-governed live presale phase and deployed smart contract metadata.",
+      "type": "object",
+      "properties": {
+        "curPhase": { "type": "integer" },
+        "networkName": { "type": "string", "maxLength": 80 },
+        "chainId": { "type": "integer" },
+        "ubtcContract": { "type": "string", "maxLength": 64 },
+        "presaleContract": { "type": "string", "maxLength": 64 },
+        "usdtContract": { "type": "string", "maxLength": 64 },
+        "adminWallet": { "type": "string", "maxLength": 64 },
+        "depositWallet": { "type": "string", "maxLength": 64 },
+        "withdrawalWallet": { "type": "string", "maxLength": 64 },
+        "voucherSigner": { "type": "string", "maxLength": 64 },
+        "minWithdrawalAlertUSD": { "type": "number" },
+        "updatedBy": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["curPhase", "networkName", "chainId", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/InvestorProfile" },
+      "description": "Investor profile keyed by Firebase Auth UID (wallet anonymous session or Google account), readable by owner or admin."
+    },
+    "/users/{userId}/sellPlans/{planId}": {
+      "schema": { "$ref": "#/entities/SellPlanDoc" },
+      "description": "Investor's phase-wise sell plan & queue allocation (10% max live rule & irreversible lock enforced)."
+    },
+    "/directSales/{saleId}": {
+      "schema": { "$ref": "#/entities/DirectSaleRecord" },
+      "description": "Completed 50/50 queue-capped Direct Buyer Fast-Track sales."
+    },
+    "/mlmReferrals/{referralId}": {
+      "schema": { "$ref": "#/entities/MLMReferralEntry" },
+      "description": "Owner-scoped MLM referral commissions recorded from purchases."
+    },
+    "/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/PurchaseTransaction" },
+      "description": "Permanent wallet transaction ledger for buys, plan locks, swaps, and withdrawals."
+    },
+    "/config/{docId}": {
+      "schema": { "$ref": "#/entities/PresaleGlobalConfig" },
+      "description": "Publicly readable, admin-only writable presale phase and contract configuration."
+    }
+  }
+}
