@@ -112,6 +112,20 @@ export default function App() {
   // Modals
   const [buyModalOpen, setBuyModalOpen] = useState(false);
   const [planModalOpen, setPlanModalOpen] = useState(false);
+  // Clear old legacy demo storage on first boot
+  useEffect(() => {
+    try {
+      const booted = localStorage.getItem('ubtc-booted-clean-v2');
+      if (!booted) {
+        localStorage.removeItem('ubtc-plan-v2');
+        localStorage.removeItem('ubtc-wallet-addr-v1');
+        localStorage.setItem('ubtc-booted-clean-v2', 'true');
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const [swapVaultOpen, setSwapVaultOpen] = useState(false);
   const [swapVaultTab, setSwapVaultTab] = useState<SwapModalTab>('vault');
 
