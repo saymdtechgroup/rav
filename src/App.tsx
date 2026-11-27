@@ -123,7 +123,7 @@ export default function App() {
     } catch {
       // ignore
     }
-    return 1250;
+    return 0;
   });
 
   const [zusdBalance, setZusdBalance] = useState<number>(() => {
@@ -133,7 +133,7 @@ export default function App() {
     } catch {
       // ignore
     }
-    return 250;
+    return 0;
   });
 
   // Wallet & Firebase Auth User (Supports Wallet-Only Anonymous Sessions + Admin Google Auth)
@@ -145,7 +145,7 @@ export default function App() {
     } catch {
       // ignore
     }
-    return '0x7a3F9c1e5B2d48a6C0e91d7B3f4A8c2E9f2c0A1b';
+    return '';
   });
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const sellPlanRef = useRef<SellPlan | null>(null);
@@ -220,13 +220,13 @@ export default function App() {
       // fallback
     }
     return {
-      tokensHeld: 100,
+      tokensHeld: 0,
       buyPrice: 0.5,
       boughtPhase: 0,
-      sellLive: 10, // Maximum 10% allowed in Live sale (10 uBTC)
-      sellPhase2: 20, // Phase 2: 20 tokens
-      sellPhase3: 30, // Phase 3: 30 tokens
-      sellPhase4: 40, // Phase 4: 40 tokens
+      sellLive: 0,
+      sellPhase2: 0,
+      sellPhase3: 0,
+      sellPhase4: 0,
       sellListing: 0,
       listingPrice: 312.5,
     };
