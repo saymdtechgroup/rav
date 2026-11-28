@@ -478,15 +478,13 @@ contract uBTCPresaleRouter is Ownable, ReentrancyGuard, EIP712 {
             uint256 poolUSDT
         )
     {
-        return (
-            currentPhase,
-            totalCompanyTokensSold,
-            totalUserTokensSold,
-            totalCompanyRaisedUSDT,
-            totalUserSalesUSDT,
-            totalReferralPaidUSDT,
-            communityPoolUSDT
-        );
+        activePhase = currentPhase;
+        companySoldTotalUBTC = totalCompanyTokensSold;
+        userSoldTotalUBTC = totalUserTokensSold;
+        companyRaisedTotalUSDT = totalCompanyRaisedUSDT;
+        userSalesTotalUSDT = totalUserSalesUSDT;
+        referralPaidTotalUSDT = totalReferralPaidUSDT;
+        poolUSDT = communityPoolUSDT;
     }
 
     /**
@@ -507,16 +505,14 @@ contract uBTCPresaleRouter is Ownable, ReentrancyGuard, EIP712 {
         )
     {
         require(phase < 4, "Invalid phase");
-        return (
-            phasePriceUSD[phase],
-            phaseSupplyCap[phase],
-            phaseTokensSold[phase],
-            phaseTotalQueuedRemaining[phase],
-            phaseUserTokensSold[phase],
-            phaseCompanyRaisedUSDT[phase],
-            phaseUserSalesUSDT[phase],
-            phaseTotalBuyVolumeUSDT[phase]
-        );
+        priceUSD18 = phasePriceUSD[phase];
+        companyCapUBTC = phaseSupplyCap[phase];
+        companySoldUBTC = phaseTokensSold[phase];
+        userQueuedRemainingUBTC = phaseTotalQueuedRemaining[phase];
+        userSoldUBTC = phaseUserTokensSold[phase];
+        companyRaisedUSDT = phaseCompanyRaisedUSDT[phase];
+        userSalesUSDT = phaseUserSalesUSDT[phase];
+        totalVolumeUSDT = phaseTotalBuyVolumeUSDT[phase];
     }
 
     /**
