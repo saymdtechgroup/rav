@@ -1,11 +1,14 @@
 import React, { useState, useMemo } from 'react';
-import { FIFOOrder, PHASES, SellPlan, DirectBuyerSaleRecord } from '../types/presale';
+import { FIFOOrder, SellPlan, DirectBuyerSaleRecord, PublicPresaleStats } from '../types/presale';
 
 interface ScreenFIFOProps {
   sellPlan: SellPlan;
   curPhase: number;
   walletConnected: boolean;
   walletAddress: string;
+  publicStats?: PublicPresaleStats | null;
+  directSales?: DirectBuyerSaleRecord[];
+  onToggleWallet?: () => void;
   onOpenPlan: () => void;
   onOpenBuy: () => void;
 }
@@ -15,11 +18,14 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
   curPhase,
   walletConnected,
   walletAddress,
+  publicStats = null,
+  directSales = [],
+  onToggleWallet,
   onOpenPlan,
   onOpenBuy,
 }) => {
   // Selected Phase tab: 0 = Live Sale ($0.50), 1 = Phase 2 ($2.50), 2 = Phase 3 ($12.50), 3 = Phase 4 ($62.50), 4 = Listing ($312.50)
-  const [selectedPhase, setSelectedPhase] = useState<number>(1);
+  const [selectedPhase, setSelectedPhase] = useState<number>(Math.min(4, Math.max(0, curPhase)));
   const [filterMyOrders, setFilterMyOrders] = useState<boolean>(false);
   const [showAllRows, setShowAllRows] = useState<boolean>(false);
   const [withdrawnTokensByPhase, setWithdrawnTokensByPhase] = useState<Record<number, number>>({});
@@ -29,72 +35,33 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
   const [copiedDirectLink, setCopiedDirectLink] = useState(false);
   const [copiedDirectCode, setCopiedDirectCode] = useState(false);
 
-  // Direct Buyer Referral Link & Fast-Track Code (Dynamic origin!)
-  const activeSellerWallet = walletConnected
-    ? walletAddress
-    : '0x7a3F9c1e5B2d48a6C0e91d7B3f4A8c2E9f2c0A1b';
-  const directSellerCode = walletConnected
+  const hasConnectedWallet = walletConnected && /^0x[a-fA-F0-9]{40}$/.test(walletAddress);
+  const directSellerCode = hasConnectedWallet
     ? `FAST-${walletAddress.slice(2, 6).toUpperCase()}`
-    : 'FAST-7A3F';
-  const originUrl = typeof window !== 'undefined' ? window.location.origin : 'https://ubtc-presale.io';
-  const directBuyerLink = `${originUrl}/?directSeller=${activeSellerWallet}&sellerRef=${directSellerCode}`;
+    : '';
+  const originUrl = typeof window !== 'undefined' ? window.location.origin : 'https://ubtcchain.tech';
+  const directBuyerLink = hasConnectedWallet
+    ? `${originUrl}/?directSeller=${walletAddress}&sellerRef=${directSellerCode}`
+    : '';
 
-  // Direct Buyer Sales History (Past instant bypass sales)
-  const directSalesHistory: DirectBuyerSaleRecord[] = [
-    {
-      id: 'dbs-1',
-      txHash: '0x3f1a…88cc',
-      buyerWallet: '0x41e0…88bb',
-      phaseId: 1,
-      phaseName: 'Phase 2 ($2.50)',
-      totalTokensBought: 200,
-      userTokensSold: 100, // 50%
-      companyTokensSold: 100, // 50%
-      tokenPrice: 2.5,
-      totalUSD: 500,
-      userPayoutUSD: 200, // 80% of $250 gross resale
-      sponsorRoyaltyUSD: 25, // 10% Sponsor Royalty
-      communityPoolUSD: 25, // 10% Community Salary Pool
-      companyProceedsUSD: 250, // 50%
-      timestamp: '2026-11-09 21:15',
-      status: 'completed',
-    },
-    {
-      id: 'dbs-2',
-      txHash: '0x99ea…12f0',
-      buyerWallet: '0xbf90…1234',
-      phaseId: 1,
-      phaseName: 'Phase 2 ($2.50)',
-      totalTokensBought: 100,
-      userTokensSold: 50, // 50%
-      companyTokensSold: 50, // 50%
-      tokenPrice: 2.5,
-      totalUSD: 250,
-      userPayoutUSD: 100, // 80% of $125 gross resale
-      sponsorRoyaltyUSD: 12.5, // 10% Sponsor Royalty
-      communityPoolUSD: 12.5, // 10% Community Salary Pool
-      companyProceedsUSD: 125, // 50%
-      timestamp: '2026-11-08 16:40',
-      status: 'completed',
-    },
-  ];
+  const directSalesHistory: DirectBuyerSaleRecord[] = directSales;
 
-  // Phase metadata (baseSold set so earlier buyers ahead of User A show realistic live progress)
-  const effectiveListingPrice = sellPlan.listingPrice >= 100 && sellPlan.listingPrice !== 5000 ? sellPlan.listingPrice : 312.5;
+  const effectiveListingPrice =
+    sellPlan.listingPrice >= 100 && sellPlan.listingPrice !== 5000 ? sellPlan.listingPrice : 312.5;
   const currentPhaseInfo = useMemo(() => {
     if (selectedPhase === 0) {
-      return { name: 'Phase 1 (Live Sale)', price: 0.5, targetRaise: 500000, baseSold: 65, userSlotIndex: 2 }; // Position #3
+      return { name: 'Phase 1 (Live Sale)', price: 0.5, targetRaise: 500000 };
     }
     if (selectedPhase === 1) {
-      return { name: 'Phase 2', price: 2.5, targetRaise: 5000000, baseSold: 50, userSlotIndex: 1 }; // Position #2
+      return { name: 'Phase 2', price: 2.5, targetRaise: 2500000 };
     }
     if (selectedPhase === 2) {
-      return { name: 'Phase 3', price: 12.5, targetRaise: 50000000, baseSold: 110, userSlotIndex: 4 }; // Position #5
+      return { name: 'Phase 3', price: 12.5, targetRaise: 25000000 };
     }
     if (selectedPhase === 3) {
-      return { name: 'Phase 4', price: 62.5, targetRaise: 500000000, baseSold: 90, userSlotIndex: 5 }; // Position #6
+      return { name: 'Phase 4', price: 62.5, targetRaise: 250000000 };
     }
-    return { name: 'Live Listing', price: effectiveListingPrice, targetRaise: 312500000, baseSold: 120, userSlotIndex: 6 }; // Position #7
+    return { name: 'Live Listing', price: effectiveListingPrice, targetRaise: 312500000 };
   }, [selectedPhase, effectiveListingPrice]);
 
   // User's queued tokens in each phase
@@ -112,137 +79,17 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
     return listTokens;
   }, [selectedPhase, liveTokens, p2Tokens, p3Tokens, p4Tokens, listTokens]);
 
-  // Generate realistic per-phase independent FIFO queue
-  // Phase 1 (Live): User at Slot #3 | Phase 2: User at Slot #2 | Phase 3: User at Slot #5 | Listing: User at Slot #7
+  // Helper to get user's real rank from PostgreSQL publicStats
+  const getPhaseRank = (phaseId: number): number | null => {
+    const list = publicStats?.phaseSummaries?.[phaseId]?.fifoOrders || [];
+    const found = list.find((o) => o.isUser);
+    return found ? found.orderNumber : null;
+  };
+
+  // Real per-phase FIFO queue strictly from PostgreSQL ledger
   const orders: FIFOOrder[] = useMemo(() => {
-    const phaseConfigs: Record<
-      number,
-      { userIdx: number; seeds: { wallet: string; amount: number }[] }
-    > = {
-      0: {
-        // Live Sale: 2 earlier sellers, User A at Pos #3, then newer sellers
-        userIdx: 2,
-        seeds: [
-          { wallet: '0x3d9a…4b12', amount: 45 },
-          { wallet: '0x8f1c…9e01', amount: 35 },
-          { wallet: 'USER_SLOT', amount: liveTokens }, // Position #3
-          { wallet: '0x12ea…7c45', amount: 25 },
-          { wallet: '0x5a4b…2d89', amount: 60 },
-          { wallet: '0x9c3f…1a22', amount: 30 },
-          { wallet: '0x41e0…88bb', amount: 80 },
-          { wallet: '0x72c8…3fa1', amount: 40 },
-        ],
-      },
-      1: {
-        // Phase 2: Only 1 earlier seller ahead, User A at Position #2!
-        userIdx: 1,
-        seeds: [
-          { wallet: '0x3d9a…4b12', amount: 80 }, // Position #1 (earlier buyer)
-          { wallet: 'USER_SLOT', amount: p2Tokens }, // Position #2 (User A: 20 uBTC)
-          { wallet: '0x8f1c…9e01', amount: 45 },
-          { wallet: '0x12ea…7c45', amount: 110 },
-          { wallet: '0x5a4b…2d89', amount: 65 },
-          { wallet: '0x9c3f…1a22', amount: 90 },
-          { wallet: '0x41e0…88bb', amount: 50 },
-          { wallet: '0x72c8…3fa1', amount: 130 },
-          { wallet: '0xbf90…1234', amount: 75 },
-          { wallet: '0x64e2…a90c', amount: 40 },
-          { wallet: '0x18ab…55dd', amount: 150 },
-          { wallet: '0xe34f…8921', amount: 60 },
-        ],
-      },
-      2: {
-        // Phase 3: 4 earlier sellers ahead, User A at Position #5!
-        userIdx: 4,
-        seeds: [
-          { wallet: '0x99a1…42c8', amount: 50 }, // Pos #1
-          { wallet: '0x20bd…f01a', amount: 120 }, // Pos #2
-          { wallet: '0x88c2…11ee', amount: 85 }, // Pos #3
-          { wallet: '0x31fa…55aa', amount: 95 }, // Pos #4
-          { wallet: 'USER_SLOT', amount: p3Tokens }, // Position #5 (User A: 70 uBTC)
-          { wallet: '0x60ed…22bb', amount: 140 },
-          { wallet: '0x4f12…789a', amount: 60 },
-          { wallet: '0x9923…ab12', amount: 210 },
-          { wallet: '0x10ef…9933', amount: 80 },
-          { wallet: '0x44bc…77de', amount: 115 },
-          { wallet: '0x71aa…03f1', amount: 90 },
-          { wallet: '0xc519…8a22', amount: 160 },
-          { wallet: '0x29de…44c0', amount: 75 },
-          { wallet: '0x82ff…19b4', amount: 130 },
-        ],
-      },
-      3: {
-        // Phase 4 ($62.50): 5 earlier sellers ahead, User A at Position #6
-        userIdx: 5,
-        seeds: [
-          { wallet: '0x4a11…90be', amount: 40 },
-          { wallet: '0x72c8…3fa1', amount: 65 },
-          { wallet: '0xbf90…1234', amount: 110 },
-          { wallet: '0x64e2…a90c', amount: 85 },
-          { wallet: '0x18ab…55dd', amount: 120 },
-          { wallet: 'USER_SLOT', amount: p4Tokens }, // Position #6
-          { wallet: '0xe34f…8921', amount: 95 },
-          { wallet: '0x99a1…42c8', amount: 150 },
-          { wallet: '0x20bd…f01a', amount: 180 },
-        ],
-      },
-      4: {
-        // Listing ($312.50): 6 earlier sellers ahead, User A at Position #7
-        userIdx: 6,
-        seeds: [
-          { wallet: '0x3d9a…4b12', amount: 100 },
-          { wallet: '0x8f1c…9e01', amount: 150 },
-          { wallet: '0x12ea…7c45', amount: 80 },
-          { wallet: '0x5a4b…2d89', amount: 200 },
-          { wallet: '0x9c3f…1a22', amount: 120 },
-          { wallet: '0x41e0…88bb', amount: 90 },
-          { wallet: 'USER_SLOT', amount: listTokens }, // Position #7
-          { wallet: '0x72c8…3fa1', amount: 175 },
-          { wallet: '0xbf90…1234', amount: 110 },
-          { wallet: '0x64e2…a90c', amount: 240 },
-        ],
-      },
-    };
-
-    const activeCfg = phaseConfigs[selectedPhase] || phaseConfigs[1];
-    let runningFilled = currentPhaseInfo.baseSold;
-
-    return activeCfg.seeds.map((item, idx) => {
-      const isUser = idx === activeCfg.userIdx;
-      const amount = item.amount;
-      let status: 'queued' | 'filling' | 'filled' = 'queued';
-      let filled = 0;
-
-      if (amount > 0) {
-        if (runningFilled >= amount) {
-          status = 'filled';
-          filled = amount;
-          runningFilled -= amount;
-        } else if (runningFilled > 0) {
-          status = 'filling';
-          filled = runningFilled;
-          runningFilled = 0;
-        }
-      }
-
-      return {
-        id: `ord-${selectedPhase}-${idx + 1}`,
-        orderNumber: idx + 1,
-        wallet: isUser
-          ? walletConnected
-            ? `${walletAddress.slice(0, 6)}…${walletAddress.slice(-4)} (YOU)`
-            : 'YOU (User A · 0x7a3F…0A1b)'
-          : item.wallet,
-        amount,
-        phaseId: selectedPhase,
-        price: currentPhaseInfo.price,
-        timestamp: `${currentPhaseInfo.name} · Slot #${idx + 1}`,
-        isUser,
-        status,
-        tokensFilled: filled,
-      };
-    });
-  }, [selectedPhase, currentPhaseInfo, liveTokens, p2Tokens, p3Tokens, p4Tokens, listTokens, walletConnected, walletAddress]);
+    return publicStats?.phaseSummaries?.[selectedPhase]?.fifoOrders || [];
+  }, [publicStats, selectedPhase]);
 
   // Calculations for user position
   const userOrder = orders.find((o) => o.isUser);
@@ -273,6 +120,7 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
 
   // Copy Direct Buyer Link
   const handleCopyDirectLink = () => {
+    if (!directBuyerLink) return;
     navigator.clipboard.writeText(directBuyerLink);
     setCopiedDirectLink(true);
     setTimeout(() => setCopiedDirectLink(false), 2500);
@@ -280,6 +128,7 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
 
   // Copy Direct Seller Code
   const handleCopyDirectCode = () => {
+    if (!directSellerCode) return;
     navigator.clipboard.writeText(directSellerCode);
     setCopiedDirectCode(true);
     setTimeout(() => setCopiedDirectCode(false), 2500);
@@ -357,11 +206,11 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
 
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
           {[
-            { phaseId: 0, title: 'Live (Phase 1)', qty: liveTokens, pos: 3, price: '$0.50' },
-            { phaseId: 1, title: 'Phase 2', qty: p2Tokens, pos: 2, price: '$2.50' },
-            { phaseId: 2, title: 'Phase 3', qty: p3Tokens, pos: 5, price: '$12.50' },
-            { phaseId: 3, title: 'Phase 4', qty: p4Tokens, pos: 6, price: '$62.50' },
-            { phaseId: 4, title: 'Listing', qty: listTokens, pos: 7, price: `$${effectiveListingPrice.toLocaleString('en-US')}` },
+            { phaseId: 0, title: 'Live (Phase 1)', qty: liveTokens, pos: getPhaseRank(0), price: '$0.50' },
+            { phaseId: 1, title: 'Phase 2', qty: p2Tokens, pos: getPhaseRank(1), price: '$2.50' },
+            { phaseId: 2, title: 'Phase 3', qty: p3Tokens, pos: getPhaseRank(2), price: '$12.50' },
+            { phaseId: 3, title: 'Phase 4', qty: p4Tokens, pos: getPhaseRank(3), price: '$62.50' },
+            { phaseId: 4, title: 'Listing', qty: listTokens, pos: getPhaseRank(4), price: `$${effectiveListingPrice.toLocaleString('en-US')}` },
           ].map((p) => {
             const active = selectedPhase === p.phaseId;
             return (
@@ -391,7 +240,7 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
                     p.qty > 0 ? 'text-[#3ddbd0]' : 'text-[#8fb0b8]'
                   }`}
                 >
-                  {p.qty > 0 ? `Queue Position #${p.pos}` : 'Not Queued'}
+                  {p.pos ? `Queue Position #${p.pos}` : p.qty > 0 ? 'Queued (Syncing)' : 'Not Queued'}
                 </span>
               </button>
             );
@@ -402,15 +251,15 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
       {/* Phase Selector Tabs (Horizontal Scrollable) */}
       <div className="flex items-stretch gap-2 bg-[#081826] p-1.5 rounded-2xl border border-[#1d3a4c] overflow-x-auto snap-x">
         {[
-          { id: 0, title: 'Live P1', qty: liveTokens, sub: `$0.50 · ${liveTokens > 0 ? 'Pos #3' : '0'}` },
-          { id: 1, title: 'Phase 2', qty: p2Tokens, sub: `$2.50 · ${p2Tokens > 0 ? 'Pos #2' : '0'}` },
-          { id: 2, title: 'Phase 3', qty: p3Tokens, sub: `$12.50 · ${p3Tokens > 0 ? 'Pos #5' : '0'}` },
-          { id: 3, title: 'Phase 4', qty: p4Tokens, sub: `$62.50 · ${p4Tokens > 0 ? 'Pos #6' : '0'}` },
+          { id: 0, title: 'Live P1', qty: liveTokens, sub: `$0.50 · ${getPhaseRank(0) ? `Pos #${getPhaseRank(0)}` : '0'}` },
+          { id: 1, title: 'Phase 2', qty: p2Tokens, sub: `$2.50 · ${getPhaseRank(1) ? `Pos #${getPhaseRank(1)}` : '0'}` },
+          { id: 2, title: 'Phase 3', qty: p3Tokens, sub: `$12.50 · ${getPhaseRank(2) ? `Pos #${getPhaseRank(2)}` : '0'}` },
+          { id: 3, title: 'Phase 4', qty: p4Tokens, sub: `$62.50 · ${getPhaseRank(3) ? `Pos #${getPhaseRank(3)}` : '0'}` },
           {
             id: 4,
             title: 'Listing',
             qty: listTokens,
-            sub: `$${effectiveListingPrice.toLocaleString('en-US')} · ${listTokens > 0 ? 'Pos #7' : 'Free'}`,
+            sub: `$${effectiveListingPrice.toLocaleString('en-US')} · ${getPhaseRank(4) ? `Pos #${getPhaseRank(4)}` : '0'}`,
           },
         ].map((tab) => {
           const isActive = selectedPhase === tab.id;
@@ -519,8 +368,10 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
                 <span className="text-[#ffb347] flex items-center gap-1.5">
                   ⚡ Selling Now! (Turn Active)
                 </span>
+              ) : userOrder ? (
+                <span>Slot #{userOrder.orderNumber} in Global Line</span>
               ) : (
-                <span>Slot #{userOrder?.orderNumber || 14} in Global Line</span>
+                <span className="text-[#8fb0b8]">Not Queued in {currentPhaseInfo.name}</span>
               )}
             </h3>
           </div>
@@ -687,82 +538,99 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
         </div>
 
         {/* Unique Direct Buyer Link & Sharing Row */}
-        <div className="mt-3.5 grid grid-cols-1 md:grid-cols-2 gap-3 relative z-10">
-          {/* Link Box */}
-          <div className="bg-[#0b1f31] rounded-2xl p-3 border border-[#1d3a4c]">
-            <span className="text-[11px] text-[#8fb0b8] block mb-1 font-medium">Your Direct Buyer Link (Share with Buyers)</span>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                readOnly
-                value={directBuyerLink}
-                className="w-full bg-transparent border-0 text-white font-mono text-xs outline-none select-all truncate"
-              />
-              <button
-                type="button"
-                onClick={handleCopyDirectLink}
-                className="px-2.5 py-1.5 rounded-lg bg-[#0b7f86] hover:bg-[#34e0a1] hover:text-[#04202a] text-white text-xs font-semibold transition-all shrink-0 cursor-pointer"
-              >
-                {copiedDirectLink ? '✓ Copied' : 'Copy Link'}
-              </button>
-              <button
-                type="button"
-                onClick={onOpenBuy}
-                className="px-2.5 py-1.5 rounded-lg bg-[#173246] hover:bg-[#3ddbd0] hover:text-[#04202a] text-[#3ddbd0] border border-[#3ddbd0]/40 text-xs font-semibold transition-all shrink-0 cursor-pointer"
-              >
-                Buy uBTC
-              </button>
-            </div>
-          </div>
-
-          {/* Code & Social Channels */}
-          <div className="bg-[#0b1f31] rounded-2xl p-3 border border-[#1d3a4c] flex items-center justify-between gap-3">
-            <div>
-              <span className="text-[11px] text-[#8fb0b8] block font-medium">Fast-Track Seller Code</span>
-              <div className="flex items-center gap-2 mt-0.5">
-                <span className="text-white font-mono font-bold text-sm tracking-wider">{directSellerCode}</span>
+        {hasConnectedWallet ? (
+          <div className="mt-3.5 grid grid-cols-1 md:grid-cols-2 gap-3 relative z-10">
+            {/* Link Box */}
+            <div className="bg-[#0b1f31] rounded-2xl p-3 border border-[#1d3a4c]">
+              <span className="text-[11px] text-[#8fb0b8] block mb-1 font-medium">Your Direct Buyer Link (Share with Buyers)</span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  readOnly
+                  value={directBuyerLink}
+                  className="w-full bg-transparent border-0 text-white font-mono text-xs outline-none select-all truncate"
+                />
                 <button
                   type="button"
-                  onClick={handleCopyDirectCode}
-                  className="text-xs text-[#3ddbd0] hover:underline cursor-pointer"
+                  onClick={handleCopyDirectLink}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#0b7f86] hover:bg-[#34e0a1] hover:text-[#04202a] text-white text-xs font-semibold transition-all shrink-0 cursor-pointer"
                 >
-                  {copiedDirectCode ? '✓' : 'Copy'}
+                  {copiedDirectLink ? '✓ Copied' : 'Copy Link'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenBuy}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#173246] hover:bg-[#3ddbd0] hover:text-[#04202a] text-[#3ddbd0] border border-[#3ddbd0]/40 text-xs font-semibold transition-all shrink-0 cursor-pointer"
+                >
+                  Buy uBTC
                 </button>
               </div>
             </div>
 
-            {/* Quick Share Buttons */}
-            <div className="flex items-center gap-1.5">
-              <a
-                href={`https://wa.me/?text=Buy%20uBTC%20presale%20tokens%20directly%20via%20my%20priority%20link:%20${encodeURIComponent(directBuyerLink)}`}
-                target="_blank"
-                rel="noreferrer"
-                className="w-8 h-8 rounded-lg bg-[#173246] hover:bg-[#25D366] hover:text-white text-[#8fb0b8] grid place-items-center text-xs transition-colors"
-                title="Share on WhatsApp"
-              >
-                💬
-              </a>
-              <a
-                href={`https://t.me/share/url?url=${encodeURIComponent(directBuyerLink)}&text=Buy%20uBTC%20presale%20tokens%20now!`}
-                target="_blank"
-                rel="noreferrer"
-                className="w-8 h-8 rounded-lg bg-[#173246] hover:bg-[#0088cc] hover:text-white text-[#8fb0b8] grid place-items-center text-xs transition-colors"
-                title="Share on Telegram"
-              >
-                ✈️
-              </a>
-              <a
-                href={`https://twitter.com/intent/tweet?text=Buy%20uBTC%20directly:%20${encodeURIComponent(directBuyerLink)}`}
-                target="_blank"
-                rel="noreferrer"
-                className="w-8 h-8 rounded-lg bg-[#173246] hover:bg-[#1DA1F2] hover:text-white text-[#8fb0b8] grid place-items-center text-xs transition-colors"
-                title="Share on X"
-              >
-                𝕏
-              </a>
+            {/* Code & Social Channels */}
+            <div className="bg-[#0b1f31] rounded-2xl p-3 border border-[#1d3a4c] flex items-center justify-between gap-3">
+              <div>
+                <span className="text-[11px] text-[#8fb0b8] block font-medium">Fast-Track Seller Code</span>
+                <div className="flex items-center gap-2 mt-0.5">
+                  <span className="text-white font-mono font-bold text-sm tracking-wider">{directSellerCode}</span>
+                  <button
+                    type="button"
+                    onClick={handleCopyDirectCode}
+                    className="text-xs text-[#3ddbd0] hover:underline cursor-pointer"
+                  >
+                    {copiedDirectCode ? '✓' : 'Copy'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Quick Share Buttons */}
+              <div className="flex items-center gap-1.5">
+                <a
+                  href={`https://wa.me/?text=Buy%20uBTC%20presale%20tokens%20directly%20via%20my%20priority%20link:%20${encodeURIComponent(directBuyerLink)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-8 h-8 rounded-lg bg-[#173246] hover:bg-[#25D366] hover:text-white text-[#8fb0b8] grid place-items-center text-xs transition-colors"
+                  title="Share on WhatsApp"
+                >
+                  💬
+                </a>
+                <a
+                  href={`https://t.me/share/url?url=${encodeURIComponent(directBuyerLink)}&text=Buy%20uBTC%20presale%20tokens%20now!`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-8 h-8 rounded-lg bg-[#173246] hover:bg-[#0088cc] hover:text-white text-[#8fb0b8] grid place-items-center text-xs transition-colors"
+                  title="Share on Telegram"
+                >
+                  ✈️
+                </a>
+                <a
+                  href={`https://twitter.com/intent/tweet?text=Buy%20uBTC%20directly:%20${encodeURIComponent(directBuyerLink)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-8 h-8 rounded-lg bg-[#173246] hover:bg-[#1DA1F2] hover:text-white text-[#8fb0b8] grid place-items-center text-xs transition-colors"
+                  title="Share on X"
+                >
+                  𝕏
+                </a>
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          <div className="mt-3.5 p-3.5 rounded-2xl bg-[#0b1f31] border border-[#1d3a4c] flex flex-col sm:flex-row sm:items-center justify-between gap-2 relative z-10">
+            <span className="text-xs text-[#8fb0b8]">
+              Apna personal Direct Buyer Link &amp; Fast-Track code generate karne ke liye real Web3 wallet connect karein.
+            </span>
+            {onToggleWallet && (
+              <button
+                type="button"
+                onClick={onToggleWallet}
+                className="px-3.5 py-1.5 rounded-xl bg-[#0b7f86] hover:brightness-110 text-white text-xs font-bold shrink-0 cursor-pointer"
+              >
+                Connect Wallet
+              </button>
+            )}
+          </div>
+        )}
 
         {/* 4 Performance Tiles for Direct Sales */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-3.5 relative z-10">
@@ -825,33 +693,41 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1d3a4c]/50 font-mono">
-                  {directSalesHistory.map((item) => (
-                    <tr key={item.id} className="hover:bg-[#173246]/40 transition-colors">
-                      <td className="py-2.5 px-3 text-[#3ddbd0] font-sans">
-                        <span className="hover:underline cursor-pointer">{item.txHash}</span>
-                        <span className="text-[10px] text-[#8fb0b8] block">{item.timestamp}</span>
-                      </td>
-                      <td className="py-2.5 px-3 text-white font-sans">{item.buyerWallet}</td>
-                      <td className="py-2.5 px-3 text-[#8fb0b8] font-sans">{item.phaseName}</td>
-                      <td className="py-2.5 px-3 text-right text-white font-semibold">
-                        {item.totalTokensBought.toLocaleString('en-US')} uBTC
-                      </td>
-                      <td className="py-2.5 px-3 text-right text-[#34e0a1] font-bold">
-                        {item.userTokensSold.toLocaleString('en-US')} uBTC
-                      </td>
-                      <td className="py-2.5 px-3 text-right text-[#34e0a1] font-bold">
-                        +${item.userPayoutUSD.toFixed(2)} USDT
-                      </td>
-                      <td className="py-2.5 px-3 text-right text-[#3ddbd0]">
-                        {item.companyTokensSold.toLocaleString('en-US')} uBTC
-                      </td>
-                      <td className="py-2.5 px-3 text-center font-sans">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#34e0a1]/20 text-[#34e0a1] border border-[#34e0a1]/30">
-                          ✓ Instant Settled
-                        </span>
+                  {directSalesHistory.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-6 px-3 text-center font-sans text-xs text-[#8fb0b8]">
+                        Abhi tak koi Direct Fast-Track sale record nahi hui hai. Jab aapke link se buy hogi, real records yahan dikhenge.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    directSalesHistory.map((item) => (
+                      <tr key={item.id} className="hover:bg-[#173246]/40 transition-colors">
+                        <td className="py-2.5 px-3 text-[#3ddbd0] font-sans">
+                          <span className="hover:underline cursor-pointer">{item.txHash}</span>
+                          <span className="text-[10px] text-[#8fb0b8] block">{item.timestamp}</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-white font-sans">{item.buyerWallet}</td>
+                        <td className="py-2.5 px-3 text-[#8fb0b8] font-sans">{item.phaseName}</td>
+                        <td className="py-2.5 px-3 text-right text-white font-semibold">
+                          {item.totalTokensBought.toLocaleString('en-US')} uBTC
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-[#34e0a1] font-bold">
+                          {item.userTokensSold.toLocaleString('en-US')} uBTC
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-[#34e0a1] font-bold">
+                          +${item.userPayoutUSD.toFixed(2)} USDT
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-[#3ddbd0]">
+                          {item.companyTokensSold.toLocaleString('en-US')} uBTC
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-sans">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#34e0a1]/20 text-[#34e0a1] border border-[#34e0a1]/30">
+                            ✓ Instant Settled
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -901,78 +777,88 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1d3a4c]/60 font-mono">
-                {displayedOrders.map((ord) => {
-                  return (
-                    <tr
-                      key={ord.id}
-                      className={`transition-colors ${
-                        ord.isUser
-                          ? 'bg-[#0b7f86]/20 border-l-4 border-l-[#3ddbd0] font-bold text-white'
-                          : 'hover:bg-[#173246]/50 text-[#e6f4f5]'
-                      }`}
-                    >
-                      <td className="py-2.5 px-3">
-                        <span className="flex items-center gap-1.5">
-                          <span className={`w-5 h-5 rounded-full grid place-items-center text-[10px] font-bold ${
-                            ord.isUser ? 'bg-[#3ddbd0] text-[#04202a]' : 'bg-[#173246] text-[#8fb0b8]'
-                          }`}>
-                            {ord.orderNumber}
+                {displayedOrders.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-8 px-3 text-center font-sans text-xs text-[#8fb0b8]">
+                      {currentPhaseInfo.name} me abhi tak koi FIFO sell order queue nahi hua hai.
+                    </td>
+                  </tr>
+                ) : (
+                  displayedOrders.map((ord) => {
+                    return (
+                      <tr
+                        key={ord.id}
+                        className={`transition-colors ${
+                          ord.isUser
+                            ? 'bg-[#0b7f86]/20 border-l-4 border-l-[#3ddbd0] font-bold text-white'
+                            : 'hover:bg-[#173246]/50 text-[#e6f4f5]'
+                        }`}
+                      >
+                        <td className="py-2.5 px-3">
+                          <span className="flex items-center gap-1.5">
+                            <span
+                              className={`w-5 h-5 rounded-full grid place-items-center text-[10px] font-bold ${
+                                ord.isUser ? 'bg-[#3ddbd0] text-[#04202a]' : 'bg-[#173246] text-[#8fb0b8]'
+                              }`}
+                            >
+                              {ord.orderNumber}
+                            </span>
                           </span>
-                        </span>
-                      </td>
+                        </td>
 
-                      <td className="py-2.5 px-3 font-sans">
-                        <span className="flex items-center gap-1.5">
-                          <span>{ord.wallet}</span>
-                          {ord.isUser && (
-                            <span className="px-1.5 py-0.2 rounded text-[10px] bg-[#3ddbd0]/25 text-[#3ddbd0] font-bold font-mono">
-                              YOU
+                        <td className="py-2.5 px-3 font-sans">
+                          <span className="flex items-center gap-1.5">
+                            <span>{ord.wallet}</span>
+                            {ord.isUser && (
+                              <span className="px-1.5 py-0.2 rounded text-[10px] bg-[#3ddbd0]/25 text-[#3ddbd0] font-bold font-mono">
+                                YOU
+                              </span>
+                            )}
+                          </span>
+                        </td>
+
+                        <td className="py-2.5 px-3 text-right">
+                          <span className="text-white font-semibold">
+                            {ord.amount.toLocaleString('en-US')}
+                          </span>
+                          <span className="text-[10px] text-[#8fb0b8] block">
+                            {ord.tokensFilled && ord.tokensFilled > 0 && ord.status === 'filling'
+                              ? `${ord.tokensFilled}/${ord.amount} sold`
+                              : 'uBTC'}
+                          </span>
+                        </td>
+
+                        <td className="py-2.5 px-3 text-right">
+                          <span className="text-[#34e0a1] font-semibold">
+                            ${(ord.amount * ord.price).toLocaleString('en-US', {
+                              maximumFractionDigits: 2,
+                            })}
+                          </span>
+                        </td>
+
+                        <td className="py-2.5 px-3 text-center font-sans">
+                          {ord.amount === 0 ? (
+                            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#173246] text-[#8fb0b8]">
+                              0 Queued
+                            </span>
+                          ) : ord.status === 'filled' ? (
+                            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#3ddbd0]/20 text-[#3ddbd0]">
+                              ✓ Sold
+                            </span>
+                          ) : ord.status === 'filling' ? (
+                            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#ffb347]/20 text-[#ffb347] animate-pulse">
+                              ⚡ Selling
+                            </span>
+                          ) : (
+                            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#173246] text-[#8fb0b8]">
+                              In Line
                             </span>
                           )}
-                        </span>
-                      </td>
-
-                      <td className="py-2.5 px-3 text-right">
-                        <span className="text-white font-semibold">
-                          {ord.amount.toLocaleString('en-US')}
-                        </span>
-                        <span className="text-[10px] text-[#8fb0b8] block">
-                          {ord.tokensFilled && ord.tokensFilled > 0 && ord.status === 'filling'
-                            ? `${ord.tokensFilled}/${ord.amount} sold`
-                            : 'uBTC'}
-                        </span>
-                      </td>
-
-                      <td className="py-2.5 px-3 text-right">
-                        <span className="text-[#34e0a1] font-semibold">
-                          ${(ord.amount * ord.price).toLocaleString('en-US', {
-                            maximumFractionDigits: 2,
-                          })}
-                        </span>
-                      </td>
-
-                      <td className="py-2.5 px-3 text-center font-sans">
-                        {ord.amount === 0 ? (
-                          <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#173246] text-[#8fb0b8]">
-                            0 Queued
-                          </span>
-                        ) : ord.status === 'filled' ? (
-                          <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#3ddbd0]/20 text-[#3ddbd0]">
-                            ✓ Sold
-                          </span>
-                        ) : ord.status === 'filling' ? (
-                          <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#ffb347]/20 text-[#ffb347] animate-pulse">
-                            ⚡ Selling
-                          </span>
-                        ) : (
-                          <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#173246] text-[#8fb0b8]">
-                            In Line
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>

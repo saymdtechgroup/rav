@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   HYBRID_10X_CONFIG,
   HYBRID_PACKAGES,
@@ -8,6 +8,7 @@ import {
   SellPlan,
 } from '../types/presale';
 import type { PurchaseMeta } from '../App';
+import { getActiveWalletProvider } from '../lib/walletProviders';
 
 interface BuyModalProps {
   isOpen: boolean;
@@ -15,6 +16,7 @@ interface BuyModalProps {
   curPhase: number;
   walletConnected: boolean;
   connectedWalletAddress: string;
+  ubtcContract?: string;
   sellPlan: SellPlan;
   usdtBalance?: number;
   zusdBalance?: number;
@@ -40,9 +42,10 @@ export const BuyModal: React.FC<BuyModalProps> = ({
   curPhase,
   walletConnected,
   connectedWalletAddress,
+  ubtcContract = '0x3a9Db88cE8863A29c0f9F2a6D1244E36e1c2E74B',
   sellPlan,
-  usdtBalance = 1250,
-  zusdBalance = 250,
+  usdtBalance = 0,
+  zusdBalance = 0,
   referredByWallet,
   directSellerWallet,
   mlmConfig,
@@ -61,18 +64,56 @@ export const BuyModal: React.FC<BuyModalProps> = ({
   const [refInput, setRefInput] = useState(referredByWallet);
   const [sellerInput, setSellerInput] = useState(directSellerWallet);
 
+  // Currency rates in USD (zUSD is pegged 1:1, BNB & ETH fetched live from Binance market oracle)
+  const [bnbUsdPrice, setBnbUsdPrice] = useState<number>(620);
+  const [ethUsdPrice, setEthUsdPrice] = useState<number>(3000);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    const fetchLivePrices = async () => {
+      try {
+        const [resBnb, resEth] = await Promise.all([
+          fetch('https://api.binance.com/api/v3/ticker/price?symbol=BNBUSDT')
+            .then((r) => r.json())
+            .catch(() => null),
+          fetch('https://api.binance.com/api/v3/ticker/price?symbol=ETHUSDT')
+            .then((r) => r.json())
+            .catch(() => null),
+        ]);
+        if (active) {
+          if (resBnb?.price) {
+            const parsedBnb = parseFloat(resBnb.price);
+            if (Number.isFinite(parsedBnb) && parsedBnb > 0) setBnbUsdPrice(parsedBnb);
+          }
+          if (resEth?.price) {
+            const parsedEth = parseFloat(resEth.price);
+            if (Number.isFinite(parsedEth) && parsedEth > 0) setEthUsdPrice(parsedEth);
+          }
+        }
+      } catch {
+        // keep fallback
+      }
+    };
+    void fetchLivePrices();
+    const interval = window.setInterval(fetchLivePrices, 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   const currentPhaseData = PHASES[Math.min(curPhase, 3)];
   const isPhaseClosed = curPhase > 3;
   const tokenPrice = currentPhaseData.price;
 
-  // Currency rates in USD (zUSD is pegged 1:1 with USDT / USD)
   const currencyPrices: Record<string, number> = {
     zUSD: 1,
     USDT: 1,
-    BNB: 620,
-    ETH: 3000,
+    BNB: bnbUsdPrice,
+    ETH: ethUsdPrice,
   };
 
   const currentRate = currencyPrices[currency] || 1;
@@ -92,7 +133,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
   const directSellerCode =
     directSellerWallet.length >= 6
       ? `FAST-${directSellerWallet.slice(2, 6).toUpperCase()}`
-      : 'FAST-7A3F';
+      : 'None';
 
   const isConnectedSeller =
     directSellerWallet.trim().toLowerCase() === connectedWalletAddress.trim().toLowerCase();
@@ -147,21 +188,22 @@ export const BuyModal: React.FC<BuyModalProps> = ({
     setPayAmount(currentRate === 1 ? String(minUSD) : tokenAmount.toFixed(4));
   };
 
-  // EIP-747: 1-Click Add uBTC to Trust Wallet / MetaMask
+  // EIP-747: 1-Click Add uBTC to Connected Web3 Wallet
   const handleAddToWallet = async () => {
-    if (typeof window !== 'undefined' && (window as unknown as { ethereum?: { request: (args: unknown) => Promise<unknown> } }).ethereum) {
+    const provider = getActiveWalletProvider();
+    if (provider) {
       try {
-        await (window as unknown as { ethereum: { request: (args: unknown) => Promise<unknown> } }).ethereum.request({
+        await provider.request({
           method: 'wallet_watchAsset',
           params: {
             type: 'ERC20',
             options: {
-              address: '0x3a9Db88cE8863A29c0f9F2a6D1244E36e1c2E74B',
+              address: ubtcContract || '0x3a9Db88cE8863A29c0f9F2a6D1244E36e1c2E74B',
               symbol: 'uBTC',
               decimals: 18,
               image: 'https://cdn-icons-png.flaticon.com/512/2592/2592231.png',
             },
-          },
+          } as unknown as Record<string, unknown>,
         });
         setStatusMsg({ text: '✓ uBTC Token successfully added to your wallet!', isError: false });
       } catch {
@@ -169,8 +211,8 @@ export const BuyModal: React.FC<BuyModalProps> = ({
       }
     } else {
       setStatusMsg({
-        text: 'Custom Token Info: Symbol: uBTC | Decimals: 18. Add in Trust Wallet / MetaMask!',
-        isError: false,
+        text: 'Pehle apna Web3 wallet connect karein (MetaMask, Trust Wallet, OKX, Binance etc.).',
+        isError: true,
       });
     }
   };
@@ -289,12 +331,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
           ))}
         </div>
 
-        {currency === 'USDT' && (
-          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 mb-2 rounded-lg bg-[#34e0a1]/10 border border-[#34e0a1]/30 text-[11px] text-[#34e0a1]">
-            <span>Direct Flow: Exact USDT → Admin Wallet · uBTC → Trust Wallet</span>
-            <span className="font-mono font-bold shrink-0">Bal: {usdtBalance.toLocaleString('en-US')}</span>
-          </div>
-        )}
+
 
         {currency === 'zUSD' && (
           <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 mb-2 rounded-lg bg-[#3ddbd0]/10 border border-[#3ddbd0]/30 text-[11px] text-[#3ddbd0]">

@@ -1,6 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { Coin3D } from './Coin3D';
-import { PHASES, ScreenId, SellPlan, UserProfile } from '../types/presale';
+import {
+  MLMDownlineMember,
+  PHASES,
+  PresaleGlobalConfig,
+  PublicPresaleStats,
+  RewardGlobalConfig,
+  ScreenId,
+  SellPlan,
+  UserProfile,
+  UserRewardsStatus,
+} from '../types/presale';
+import { DEFAULT_REWARD_CONFIG } from '../data/rewardDefaults';
+import { getActiveWalletProvider } from '../lib/walletProviders';
 
 import type { SwapModalTab } from './SwapVaultModal';
 
@@ -8,11 +20,19 @@ interface ScreenHomeProps {
   curPhase: number;
   walletConnected: boolean;
   walletAddress: string;
+  connectedWalletName?: string;
+  bnbBalance?: number;
   onToggleWallet: () => void;
   sellPlan: SellPlan;
   usdtBalance?: number;
   zusdBalance?: number;
   userProfile: UserProfile;
+  publicStats?: PublicPresaleStats | null;
+  mlmMembers?: MLMDownlineMember[];
+  mlmClaimableUSD?: number;
+  rewardsStatus?: UserRewardsStatus | null;
+  rewardConfig?: RewardGlobalConfig;
+  globalConfig?: PresaleGlobalConfig;
   onNavigate: (screen: ScreenId) => void;
   onOpenBuy: () => void;
   onOpenPlan: () => void;
@@ -23,11 +43,19 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
   curPhase,
   walletConnected,
   walletAddress,
+  connectedWalletName = '',
+  bnbBalance = 0,
   onToggleWallet,
   sellPlan,
-  usdtBalance = 1250,
-  zusdBalance = 250,
+  usdtBalance = 0,
+  zusdBalance = 0,
   userProfile,
+  publicStats = null,
+  mlmMembers = [],
+  mlmClaimableUSD = 0,
+  rewardsStatus = null,
+  rewardConfig = DEFAULT_REWARD_CONFIG,
+  globalConfig,
   onNavigate,
   onOpenBuy,
   onOpenPlan,
@@ -35,26 +63,12 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
 }) => {
   const [hideBalance, setHideBalance] = useState(false);
   const [timeIndex, setTimeIndex] = useState(0);
-  const [countdown, setCountdown] = useState({ days: 5, hours: 3, mins: 42 });
 
   // Greeting by hour
   const [greeting, setGreeting] = useState('Good evening');
   useEffect(() => {
     const hr = new Date().getHours();
     setGreeting(hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening');
-  }, []);
-
-  // Countdown timer simulation
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev.mins > 0) return { ...prev, mins: prev.mins - 1 };
-        if (prev.hours > 0) return { ...prev, hours: prev.hours - 1, mins: 59 };
-        if (prev.days > 0) return { ...prev, days: prev.days - 1, hours: 23, mins: 59 };
-        return prev;
-      });
-    }, 60000);
-    return () => clearInterval(timer);
   }, []);
 
   // Points on projected chart
@@ -77,13 +91,99 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
   };
 
   const formatRaiseCompact = (usd: number) => {
+    if (usd <= 0) return '$0';
     if (usd >= 1e9) return `$${(usd / 1e9).toFixed(2).replace(/\.00$/, '')}B`;
     if (usd >= 1e6) return `$${(usd / 1e6).toFixed(2).replace(/\.00$/, '')}M`;
-    return `$${(usd / 1e3).toFixed(0)}K`;
+    if (usd >= 1e3) return `$${(usd / 1e3).toFixed(1).replace(/\.0$/, '')}K`;
+    return `$${usd.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
   };
 
-  const pctSold = 62;
-  const activePhase = PHASES[Math.min(curPhase, 3)];
+  const activePhaseIdx = Math.min(Math.max(0, curPhase), 3);
+  const activePhase = PHASES[activePhaseIdx];
+  const activePhaseSummary = publicStats?.phaseSummaries?.[activePhaseIdx];
+  const activePhaseRaisedUSD = activePhaseSummary?.raisedUSD || 0;
+  const pctSold =
+    activePhase.maxRaise > 0
+      ? Math.min(100, Math.round((activePhaseRaisedUSD / activePhase.maxRaise) * 100))
+      : 0;
+
+  // Live FIFO queue snapshot (tracks active phase, or Phase 2 if Phase 1 has 0 queued and Phase 2 has queue)
+  const fifoTargetPhaseId =
+    curPhase > 3
+      ? 1
+      : (publicStats?.phaseSummaries?.[curPhase]?.queuedTokens || 0) > 0
+      ? curPhase
+      : curPhase === 0 && (publicStats?.phaseSummaries?.[1]?.queuedTokens || 0) > 0
+      ? 1
+      : curPhase;
+  const fifoPhaseMeta = PHASES[Math.min(3, fifoTargetPhaseId)];
+  const fifoSummary = publicStats?.phaseSummaries?.[fifoTargetPhaseId];
+  const fifoTokensOnSale = fifoSummary?.queuedTokens || 0;
+  const fifoQueueValueUSD = fifoTokensOnSale * fifoPhaseMeta.price;
+  const userFifoOrder = fifoSummary?.fifoOrders?.find((o) => o.isUser);
+  const userFifoTokensAhead = userFifoOrder
+    ? (fifoSummary?.fifoOrders || [])
+        .filter((o) => o.orderNumber < userFifoOrder.orderNumber)
+        .reduce((s, o) => s + Math.max(0, o.amount - (o.tokensFilled || 0)), 0)
+    : 0;
+  const userQueuedInFifoPhase =
+    fifoTargetPhaseId === 0
+      ? sellPlan.sellLive || 0
+      : fifoTargetPhaseId === 1
+      ? sellPlan.sellPhase2 || 0
+      : fifoTargetPhaseId === 2
+      ? sellPlan.sellPhase3 || 0
+      : sellPlan.sellPhase4 || 0;
+
+  // Live MLM stats from PostgreSQL
+  const mlmL1Members = mlmMembers.filter((m) => m.level === 1);
+  const mlmL1IncomeUSD = mlmL1Members.reduce((s, m) => s + (m.commissionEarnedUSD || 0), 0);
+  const mlmTotalIncomeUSD =
+    mlmMembers.reduce((s, m) => s + (m.commissionEarnedUSD || 0), 0) +
+    (sellPlan.buybackRoyaltyEarnedUSD || 0);
+  const mlmActiveMembersCount = mlmMembers.filter((m) => m.status === 'active').length;
+
+  // Live Rank & Rewards evaluation from PostgreSQL
+  const rDirects = rewardsStatus?.directsCount || 0;
+  const rVolume = rewardsStatus?.teamVolumeUSD || 0;
+  const rHeld = Math.max(rewardsStatus?.tokensHeld || 0, sellPlan.tokensHeld || 0);
+  const rMinHold = rewardConfig.adminSettings?.minHoldingUBTCForRank || 0;
+  const rTiers = rewardConfig.rankTiers || [];
+  const unlockedRankTiers = rTiers.filter(
+    (t) => rDirects >= t.requiredDirects && rVolume >= t.requiredTeamVolumeUSD && rHeld >= rMinHold
+  );
+  const highestUnlockedRank =
+    unlockedRankTiers.length > 0 ? unlockedRankTiers[unlockedRankTiers.length - 1] : null;
+  const nextRankTarget =
+    rTiers.find(
+      (t) => !(rDirects >= t.requiredDirects && rVolume >= t.requiredTeamVolumeUSD && rHeld >= rMinHold)
+    ) || rTiers[rTiers.length - 1];
+  const nextRankProgressPct = nextRankTarget
+    ? Math.round(
+        (((nextRankTarget.requiredDirects > 0
+          ? Math.min(1, rDirects / nextRankTarget.requiredDirects)
+          : 1) +
+          (nextRankTarget.requiredTeamVolumeUSD > 0
+            ? Math.min(1, rVolume / nextRankTarget.requiredTeamVolumeUSD)
+            : 1)) /
+          2) *
+          100
+      )
+    : 0;
+  const globalRoyaltyPercent = rewardConfig.adminSettings?.globalPresaleRoyaltyPoolPercent || 0;
+  const accruedRoyaltyUSD = highestUnlockedRank
+    ? Number(
+        (
+          (rewardsStatus?.totalPresaleTurnoverUSD || 0) *
+          (globalRoyaltyPercent / 100) *
+          ((highestUnlockedRank.globalPoolSharePercent || 0) / 100)
+        ).toFixed(2)
+      )
+    : 0;
+  const claimedRoyaltyUSD = (rewardsStatus?.claimLogs || [])
+    .filter((c) => c.type === 'royalty')
+    .reduce((s, c) => s + (c.rewardValueUSD || 0), 0);
+  const claimableRoyaltyUSD = Math.max(0, Number((accruedRoyaltyUSD - claimedRoyaltyUSD).toFixed(2)));
 
   return (
     <div className="flex-1 p-4 sm:p-6 pb-8 overflow-y-auto space-y-4">
@@ -109,14 +209,15 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
           type="button"
           onClick={onToggleWallet}
           className="plus bg-[#0b7f86] hover:brightness-110 active:scale-95 text-white rounded-full py-2 px-4 font-semibold text-xs transition-all shadow-md cursor-pointer"
+          title={connectedWalletName || 'Manage Web3 Wallet'}
         >
           {walletConnected
             ? `${walletAddress.slice(0, 6)}…${walletAddress.slice(-4)}`
-            : 'Connect'}
+            : 'Connect Wallet'}
         </button>
       </div>
 
-      {/* WEB3 VALUATION & TRUST WALLET SYNC HUB (Solves "Rate not showing in Trust Wallet" & "Scary Permission Alert") */}
+      {/* WEB3 VALUATION & WALLET SYNC HUB */}
       <div className="bg-gradient-to-r from-[#072132] via-[#0b1f31] to-[#072132] border border-[#3ddbd0]/40 rounded-2xl p-3.5 sm:p-4 shadow-sm space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2.5 border-b border-[#1d3a4c]/60">
           <div className="flex items-center gap-2">
@@ -126,14 +227,14 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-xs sm:text-sm font-bold text-white leading-tight">
-                  Live uBTC Valuation & Trust Wallet Sync
+                  Live uBTC Valuation & Web3 Wallet Sync
                 </span>
                 <span className="text-[10px] bg-[#34e0a1]/20 text-[#34e0a1] border border-[#34e0a1]/40 px-1.5 py-0.2 rounded font-semibold">
                   100% Pegged zUSD
                 </span>
               </div>
               <p className="text-[11px] text-[#8fb0b8] mt-0.5 leading-tight">
-                Trust Wallet / MetaMask me rate CMC listing ke baad show hota hai; yahan live blockchain rate aur exact dollar value dekhein.
+                Wallet me market rate listing ke baad show hota hai; yahan live phase rate aur real dollar value dekhein.
               </p>
             </div>
           </div>
@@ -160,18 +261,19 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
             <button
               type="button"
               onClick={() => {
-                if (typeof window !== 'undefined' && (window as unknown as { ethereum?: { request: (args: unknown) => Promise<unknown> } }).ethereum) {
-                  (window as unknown as { ethereum: { request: (args: unknown) => Promise<unknown> } }).ethereum.request({
+                const provider = getActiveWalletProvider();
+                if (provider) {
+                  provider.request({
                     method: 'wallet_watchAsset',
                     params: {
                       type: 'ERC20',
                       options: {
-                        address: '0x3a9Db88cE8863A29c0f9F2a6D1244E36e1c2E74B',
+                        address: globalConfig?.ubtcContract || '0x3a9Db88cE8863A29c0f9F2a6D1244E36e1c2E74B',
                         symbol: 'uBTC',
                         decimals: 18,
                         image: 'https://cdn-icons-png.flaticon.com/512/2592/2592231.png',
                       },
-                    },
+                    } as unknown as Record<string, unknown>,
                   }).catch(() => {});
                 } else if (onOpenSwapVault) {
                   onOpenSwapVault('wallet');
@@ -187,6 +289,10 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
         {/* Stablecoin & Token Wallet Strip */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#081826]/80 border border-[#1d3a4c] text-xs">
           <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
+            <span className="text-[#8fb0b8]">
+              BNB: <b className="text-white">{bnbBalance.toLocaleString('en-US', { maximumFractionDigits: 4 })}</b>
+            </span>
+            <span aria-hidden="true" className="text-[#1d3a4c]">|</span>
             <span className="text-[#8fb0b8]">
               USDT: <b className="text-white">{usdtBalance.toLocaleString('en-US', { maximumFractionDigits: 2 })}</b>
             </span>
@@ -402,7 +508,7 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
                   />
                 </div>
                 <div className="flex justify-between text-[11px] text-[#8fb0b8] mt-1.5 font-mono tabular-nums">
-                  <span>{formatRaiseCompact((activePhase.maxRaise * pctSold) / 100)} Raised</span>
+                  <span>{formatRaiseCompact(activePhaseRaisedUSD)} Raised</span>
                   <span>Target {formatRaiseCompact(activePhase.maxRaise)}</span>
                 </div>
               </div>
@@ -413,9 +519,9 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
                   <b className="text-white font-mono text-base block mt-0.5 tabular-nums">${activePhase.price.toFixed(2)}</b>
                 </div>
                 <div className="bg-[#0b1f31] p-2.5 rounded-xl border border-[#1d3a4c] text-center">
-                  <span className="text-[11px] text-[#8fb0b8] block">Time Remaining</span>
+                  <span className="text-[11px] text-[#8fb0b8] block">Fresh Supply Cap</span>
                   <b className="text-[#3ddbd0] font-mono text-base block mt-0.5 tabular-nums">
-                    {countdown.days}d {String(countdown.hours).padStart(2, '0')}h
+                    {(activePhase.tokensAllocated / 1_000_000).toFixed(1).replace(/\.0$/, '')}M uBTC
                   </b>
                 </div>
               </div>
@@ -454,30 +560,40 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 my-2.5 text-xs">
           <div className="bg-[#0b1f31] p-3 rounded-xl border border-[#1d3a4c]">
             <span className="text-[#8fb0b8] text-[11px] block">Tokens on Sale</span>
-            <b className="text-white font-mono text-sm sm:text-base block mt-0.5">184,500 uBTC</b>
-            <span className="text-[10px] text-[#34e0a1]">Phase 2 @ $2.50</span>
+            <b className="text-white font-mono text-sm sm:text-base block mt-0.5 tabular-nums">
+              {fifoTokensOnSale.toLocaleString('en-US')} uBTC
+            </b>
+            <span className="text-[10px] text-[#34e0a1]">
+              {fifoPhaseMeta.name} @ ${fifoPhaseMeta.price.toFixed(2)}
+            </span>
           </div>
           <div className="bg-[#0b1f31] p-3 rounded-xl border border-[#1d3a4c]">
             <span className="text-[#8fb0b8] text-[11px] block">Queue Value</span>
-            <b className="text-[#3ddbd0] font-mono text-sm sm:text-base block mt-0.5">$461,250 USD</b>
+            <b className="text-[#3ddbd0] font-mono text-sm sm:text-base block mt-0.5 tabular-nums">
+              ${fifoQueueValueUSD.toLocaleString('en-US', { maximumFractionDigits: 2 })} USD
+            </b>
             <span className="text-[10px] text-[#8fb0b8]">Total listing</span>
           </div>
           <div className="bg-[#0b1f31] p-3 rounded-xl border border-[#1d3a4c]">
             <span className="text-[#8fb0b8] text-[11px] block">Your Queue Position</span>
-            <b className="text-[#34e0a1] font-mono text-sm sm:text-base block mt-0.5">#14 in Line</b>
+            <b className="text-[#34e0a1] font-mono text-sm sm:text-base block mt-0.5">
+              {userFifoOrder ? `#${userFifoOrder.orderNumber} in Line` : 'Not Queued'}
+            </b>
             <span className="text-[10px] text-[#8fb0b8]">Verified rank</span>
           </div>
           <div className="bg-[#0b1f31] p-3 rounded-xl border border-[#1d3a4c]">
             <span className="text-[#8fb0b8] text-[11px] block">Tokens Ahead</span>
-            <b className="text-white font-mono text-sm sm:text-base block mt-0.5">24,500 uBTC</b>
+            <b className="text-white font-mono text-sm sm:text-base block mt-0.5 tabular-nums">
+              {userFifoTokensAhead.toLocaleString('en-US')} uBTC
+            </b>
             <span className="text-[10px] text-[#8fb0b8]">to clear first</span>
           </div>
         </div>
 
         <div className="flex justify-between items-center pt-2 border-t border-[#1d3a4c]/50 text-xs text-[#8fb0b8]">
           <span>
-            Your Queued:{' '}
-            <b className="text-white font-mono">{sellPlan.sellPhase2.toLocaleString('en-US')} uBTC</b>
+            Your Queued ({fifoPhaseMeta.name}):{' '}
+            <b className="text-white font-mono">{userQueuedInFifoPhase.toLocaleString('en-US')} uBTC</b>
           </span>
           <button
             type="button"
@@ -531,22 +647,30 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 my-2.5 text-xs">
           <div className="bg-[#0b1f31] p-3 rounded-xl border border-[#1d3a4c]">
             <span className="text-[#8fb0b8] text-[11px] block">Earned Income</span>
-            <b className="text-[#34e0a1] font-mono text-sm sm:text-base block mt-0.5 tabular-nums">+$4,369.30</b>
+            <b className="text-[#34e0a1] font-mono text-sm sm:text-base block mt-0.5 tabular-nums">
+              +${mlmTotalIncomeUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </b>
             <span className="text-[10px] text-[#8fb0b8]">L1-L20 + 10% Royalty</span>
           </div>
           <div className="bg-[#0b1f31] p-3 rounded-xl border border-[#1d3a4c]">
             <span className="text-[#8fb0b8] text-[11px] block">Total Team</span>
-            <b className="text-white font-mono text-sm sm:text-base block mt-0.5 tabular-nums">444 Members</b>
-            <span className="text-[10px] text-[#34e0a1]">364 Active</span>
+            <b className="text-white font-mono text-sm sm:text-base block mt-0.5 tabular-nums">
+              {mlmMembers.length} Members
+            </b>
+            <span className="text-[10px] text-[#34e0a1]">{mlmActiveMembersCount} Active</span>
           </div>
           <div className="bg-[#0b1f31] p-3 rounded-xl border border-[#1d3a4c]">
             <span className="text-[#8fb0b8] text-[11px] block">Level 1 (Direct 8%)</span>
-            <b className="text-[#3ddbd0] font-mono text-sm sm:text-base block mt-0.5 tabular-nums">+$2,240.00</b>
-            <span className="text-[10px] text-[#8fb0b8]">28 Joined</span>
+            <b className="text-[#3ddbd0] font-mono text-sm sm:text-base block mt-0.5 tabular-nums">
+              +${mlmL1IncomeUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </b>
+            <span className="text-[10px] text-[#8fb0b8]">{mlmL1Members.length} Joined</span>
           </div>
           <div className="bg-[#0b1f31] p-3 rounded-xl border border-[#1d3a4c]">
             <span className="text-[#8fb0b8] text-[11px] block">Claimable Now</span>
-            <b className="text-[#ffb347] font-mono text-sm sm:text-base block mt-0.5 tabular-nums">$1,240.50</b>
+            <b className="text-[#ffb347] font-mono text-sm sm:text-base block mt-0.5 tabular-nums">
+              ${mlmClaimableUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </b>
             <span className="text-[10px] text-[#8fb0b8]">$10 Min · 5% Admin Fee</span>
           </div>
         </div>
@@ -572,7 +696,7 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
             <span className="text-base select-none">🏆</span>
             <b className="text-sm font-bold text-white font-display">Rank & Milestone Rewards</b>
             <span className="px-2 py-0.2 rounded-full text-[10px] font-bold bg-[#ffd700]/20 text-[#ffd700]">
-              Diamond Executive
+              {highestUnlockedRank ? highestUnlockedRank.rankTitle : 'Unranked'}
             </span>
           </div>
           <button
@@ -587,29 +711,52 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 my-2.5 text-xs">
           <div className="bg-[#0b1f31] p-3 rounded-xl border border-[#1d3a4c]">
             <span className="text-[#8fb0b8] text-[11px] block">Current Rank</span>
-            <b className="text-[#3ddbd0] font-mono text-sm sm:text-base block mt-0.5">💎 Rank 4</b>
-            <span className="text-[10px] text-[#8fb0b8]">Diamond Executive</span>
+            <b className="text-[#3ddbd0] font-mono text-sm sm:text-base block mt-0.5">
+              {highestUnlockedRank
+                ? `${highestUnlockedRank.badgeIcon} Rank ${highestUnlockedRank.rankNumber}`
+                : 'Rank 0'}
+            </b>
+            <span className="text-[10px] text-[#8fb0b8]">
+              {highestUnlockedRank ? highestUnlockedRank.rankTitle : 'Start building team'}
+            </span>
           </div>
           <div className="bg-[#0b1f31] p-3 rounded-xl border border-[#1d3a4c]">
-            <span className="text-[#8fb0b8] text-[11px] block">Unlocked Bonus</span>
-            <b className="text-[#ffd700] font-mono text-sm sm:text-base block mt-0.5">$4,500 USDT</b>
-            <span className="text-[10px] text-[#34e0a1]">Ready to Claim</span>
+            <span className="text-[#8fb0b8] text-[11px] block">Monthly Rank Salary</span>
+            <b className="text-[#ffd700] font-mono text-sm sm:text-base block mt-0.5 tabular-nums">
+              ${highestUnlockedRank ? (highestUnlockedRank.monthlySalaryUSD || highestUnlockedRank.cashRewardUSD).toLocaleString('en-US') : '0'} USDT
+            </b>
+            <span className="text-[10px] text-[#34e0a1]">
+              {highestUnlockedRank ? 'Rank Unlocked' : 'Unlock at Rank 1'}
+            </span>
           </div>
           <div className="bg-[#0b1f31] p-3 rounded-xl border border-[#1d3a4c]">
             <span className="text-[#8fb0b8] text-[11px] block">Global Royalty Pool</span>
-            <b className="text-white font-mono text-sm sm:text-base block mt-0.5">1.0% Pool</b>
-            <span className="text-[10px] text-[#3ddbd0]">+$1,280.00 Claimable</span>
+            <b className="text-white font-mono text-sm sm:text-base block mt-0.5 tabular-nums">
+              {highestUnlockedRank?.globalPoolSharePercent || 0}% Pool
+            </b>
+            <span className="text-[10px] text-[#3ddbd0] tabular-nums">
+              +${claimableRoyaltyUSD.toFixed(2)} Claimable
+            </span>
           </div>
           <div className="bg-[#0b1f31] p-3 rounded-xl border border-[#1d3a4c]">
             <span className="text-[#8fb0b8] text-[11px] block">Next Rank Target</span>
-            <b className="text-white font-mono text-sm sm:text-base block mt-0.5">👑 Crown Rank 5</b>
-            <span className="text-[10px] text-[#ffd700]">$15,000 USDT + Rolex</span>
+            <b className="text-white font-mono text-sm sm:text-base block mt-0.5">
+              {nextRankTarget ? `${nextRankTarget.badgeIcon} Rank ${nextRankTarget.rankNumber}` : 'Max Rank'}
+            </b>
+            <span className="text-[10px] text-[#ffd700] tabular-nums">
+              {nextRankTarget
+                ? `$${(nextRankTarget.monthlySalaryUSD || nextRankTarget.cashRewardUSD).toLocaleString('en-US')} USDT/mo`
+                : 'Completed'}
+            </span>
           </div>
         </div>
 
         <div className="flex justify-between items-center pt-2 border-t border-[#1d3a4c]/50 text-xs text-[#8fb0b8]">
           <span>
-            Milestone Progress: <b className="text-[#34e0a1] font-mono">73% to Crown Ambassador</b>
+            Milestone Progress:{' '}
+            <b className="text-[#34e0a1] font-mono">
+              {nextRankProgressPct}% {nextRankTarget ? `to ${nextRankTarget.rankTitle}` : ''}
+            </b>
           </span>
           <button
             type="button"

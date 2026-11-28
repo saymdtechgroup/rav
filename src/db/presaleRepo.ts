@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, or } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   directSales,
@@ -12,12 +12,24 @@ import { getOrCreateUser, type UpsertUserInput } from './users.ts';
 import type {
   AdminInvestorRecord,
   DirectBuyerSaleRecord,
+  FIFOOrder,
+  MLMClaimRecord,
   MLMDownlineMember,
   PresaleGlobalConfig,
+  PublicPhaseSummary,
+  PublicPresaleStats,
+  PublicPurchaseItem,
   SellPlan,
   TransactionRecord,
   TransactionType,
 } from '../types/presale.ts';
+
+function maskWalletAddress(addr: string): string {
+  const clean = String(addr || '').trim();
+  if (!clean) return '0x0000…0000';
+  if (clean.length <= 12) return clean;
+  return `${clean.slice(0, 6)}…${clean.slice(-4)}`;
+}
 
 function clampStr(val: unknown, maxLen: number): string {
   return String(val ?? '').trim().slice(0, maxLen);
@@ -355,13 +367,22 @@ export async function recordMLMReferralInSql(
 export async function getUserMLMReferralsFromSql(uid: string): Promise<{
   members: MLMDownlineMember[];
   unclaimedBonusUSD: number;
+  claimHistory: MLMClaimRecord[];
 }> {
   try {
-    const rows = await db
-      .select()
-      .from(mlmReferrals)
-      .where(eq(mlmReferrals.ownerId, uid))
-      .orderBy(desc(mlmReferrals.createdAt));
+    const [rows, withdrawTxRows] = await Promise.all([
+      db
+        .select()
+        .from(mlmReferrals)
+        .where(eq(mlmReferrals.ownerId, uid))
+        .orderBy(desc(mlmReferrals.createdAt)),
+      db
+        .select()
+        .from(transactions)
+        .where(and(eq(transactions.ownerId, uid), eq(transactions.type, 'withdraw')))
+        .orderBy(desc(transactions.createdAt))
+        .limit(30),
+    ]);
 
     let unclaimed = 0;
     const members: MLMDownlineMember[] = rows.map((row) => {
@@ -383,13 +404,206 @@ export async function getUserMLMReferralsFromSql(uid: string): Promise<{
       };
     });
 
+    const claimHistory: MLMClaimRecord[] = withdrawTxRows.map((tx) => {
+      const created = tx.createdAt instanceof Date ? tx.createdAt : new Date(tx.createdAt);
+      return {
+        id: tx.txId,
+        txHash: maskWalletAddress(tx.txHash),
+        amountUSD: Number(tx.amountUSD) || 0,
+        date: created.toISOString().replace('T', ' ').substring(0, 16),
+        status: 'completed',
+      };
+    });
+
     return {
       members,
       unclaimedBonusUSD: Number(unclaimed.toFixed(2)),
+      claimHistory,
     };
   } catch (error) {
     console.error('Database query failed in getUserMLMReferralsFromSql:', error);
     throw new Error('Failed to load MLM referral downline.', { cause: error });
+  }
+}
+
+export async function getUserDirectSalesFromSql(
+  uid: string,
+  walletAddress = ''
+): Promise<DirectBuyerSaleRecord[]> {
+  try {
+    const cleanWallet = clampStr(walletAddress, 64).toLowerCase();
+    const rows = await db
+      .select()
+      .from(directSales)
+      .where(
+        cleanWallet
+          ? or(eq(directSales.ownerId, uid), eq(directSales.sellerWallet, walletAddress))
+          : eq(directSales.ownerId, uid)
+      )
+      .orderBy(desc(directSales.createdAt))
+      .limit(50);
+
+    return rows.map((s) => {
+      const created = s.createdAt instanceof Date ? s.createdAt : new Date(s.createdAt);
+      const grossSeller = Number(s.userTokensSold) * (Number(s.tokenPrice) || 0.5);
+      const isPhase2To4 = Number(s.phaseId) >= 1 && Number(s.phaseId) <= 3;
+      return {
+        id: s.saleId,
+        txHash: maskWalletAddress(s.txHash),
+        buyerWallet: maskWalletAddress(s.buyerWallet),
+        phaseId: Number(s.phaseId) || 0,
+        phaseName: s.phaseName,
+        totalTokensBought: Number(s.totalTokensBought) || 0,
+        userTokensSold: Number(s.userTokensSold) || 0,
+        companyTokensSold: Number(s.companyTokensSold) || 0,
+        tokenPrice: Number(s.tokenPrice) || 0.5,
+        totalUSD: Number(s.totalUSD) || 0,
+        userPayoutUSD: Number(s.userPayoutUSD) || 0,
+        sponsorRoyaltyUSD: isPhase2To4 ? Number((grossSeller * 0.1).toFixed(2)) : 0,
+        communityPoolUSD: isPhase2To4 ? Number((grossSeller * 0.1).toFixed(2)) : 0,
+        companyProceedsUSD: Number(s.companyProceedsUSD) || 0,
+        timestamp: created.toISOString().replace('T', ' ').substring(0, 16),
+        status: 'completed',
+      };
+    });
+  } catch (error) {
+    console.error('Database query failed in getUserDirectSalesFromSql:', error);
+    throw new Error('Failed to load direct buyer sales.', { cause: error });
+  }
+}
+
+const PHASE_PRICES = [0.5, 2.5, 12.5, 62.5, 312.5];
+const PHASE_LABELS = ['Phase 1 (Live Sale)', 'Phase 2', 'Phase 3', 'Phase 4', 'Live Listing'];
+
+export async function getPublicPresaleStatsFromSql(callerWallet = ''): Promise<PublicPresaleStats> {
+  try {
+    const cleanCaller = clampStr(callerWallet, 64).toLowerCase();
+    const [allPlans, buyTxRows, directSaleRows] = await Promise.all([
+      db.select().from(sellPlans).orderBy(asc(sellPlans.id)),
+      db
+        .select()
+        .from(transactions)
+        .where(eq(transactions.type, 'buy'))
+        .orderBy(desc(transactions.createdAt)),
+      db.select().from(directSales),
+    ]);
+
+    const soldByPhase: Record<number, { tokens: number; usd: number }> = {
+      0: { tokens: 0, usd: 0 },
+      1: { tokens: 0, usd: 0 },
+      2: { tokens: 0, usd: 0 },
+      3: { tokens: 0, usd: 0 },
+      4: { tokens: 0, usd: 0 },
+    };
+
+    let totalTurnoverUSD = 0;
+    for (const tx of buyTxRows) {
+      const pid = Math.max(0, Math.min(4, Number(tx.phaseId) || 0));
+      const amtUsd = Number(tx.amountUSD) || 0;
+      const tokens = Number(tx.tokensUBTC) || 0;
+      soldByPhase[pid].tokens += tokens;
+      soldByPhase[pid].usd += amtUsd;
+      totalTurnoverUSD += amtUsd;
+    }
+
+    const directSoldByPhase: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0 };
+    for (const ds of directSaleRows) {
+      const pid = Math.max(0, Math.min(4, Number(ds.phaseId) || 0));
+      directSoldByPhase[pid] += Number(ds.userTokensSold) || 0;
+    }
+
+    const phaseSummaries: Record<number, PublicPhaseSummary> = {};
+    for (let pid = 0; pid <= 4; pid++) {
+      const queuePlans = allPlans
+        .map((row) => {
+          const amount =
+            pid === 0
+              ? Number(row.sellLive) || 0
+              : pid === 1
+              ? Number(row.sellPhase2) || 0
+              : pid === 2
+              ? Number(row.sellPhase3) || 0
+              : pid === 3
+              ? Number(row.sellPhase4) || 0
+              : Number(row.sellListing) || 0;
+          const filledAlready =
+            pid === 0
+              ? Number(row.directSoldLive) || 0
+              : pid === 1
+              ? Number(row.directSoldPhase2) || 0
+              : pid === 2
+              ? Number(row.directSoldPhase3) || 0
+              : pid === 3
+              ? Number(row.directSoldPhase4) || 0
+              : 0;
+          return {
+            row,
+            amount,
+            filledAlready,
+          };
+        })
+        .filter((item) => item.amount > 0);
+
+      const totalQueued = queuePlans.reduce((s, item) => s + item.amount, 0);
+      let totalFilled = 0;
+      const fifoOrders: FIFOOrder[] = queuePlans.map((item, idx) => {
+        const walletRaw = String(item.row.walletAddress || '');
+        const isUser = Boolean(cleanCaller && walletRaw.toLowerCase() === cleanCaller);
+        const filled = Math.min(item.amount, Math.max(0, item.filledAlready));
+        totalFilled += filled;
+        const status: FIFOOrder['status'] =
+          filled >= item.amount ? 'filled' : filled > 0 ? 'filling' : 'queued';
+        return {
+          id: `ord-${pid}-${idx + 1}`,
+          orderNumber: idx + 1,
+          wallet: isUser
+            ? `${maskWalletAddress(walletRaw)} (YOU)`
+            : maskWalletAddress(walletRaw),
+          amount: item.amount,
+          phaseId: pid,
+          price: PHASE_PRICES[pid] || 0.5,
+          timestamp: `${PHASE_LABELS[pid]} · Slot #${idx + 1}`,
+          isUser,
+          status,
+          tokensFilled: filled,
+        };
+      });
+
+      phaseSummaries[pid] = {
+        phaseId: pid,
+        tokensSold: Number(soldByPhase[pid].tokens.toFixed(2)),
+        raisedUSD: Number(soldByPhase[pid].usd.toFixed(2)),
+        queuedTokens: Number(totalQueued.toFixed(2)),
+        filledTokens: Number((totalFilled || directSoldByPhase[pid]).toFixed(2)),
+        fifoOrders,
+      };
+    }
+
+    const recentPurchases: PublicPurchaseItem[] = buyTxRows.slice(0, 10).map((tx) => {
+      const created = tx.createdAt instanceof Date ? tx.createdAt : new Date(tx.createdAt);
+      return {
+        id: tx.txId,
+        walletMasked: maskWalletAddress(tx.walletAddress),
+        phaseId: Number(tx.phaseId) || 0,
+        phaseName: tx.phaseName || `Phase ${(Number(tx.phaseId) || 0) + 1}`,
+        tokensUBTC: Number(tx.tokensUBTC) || 0,
+        amountUSD: Number(tx.amountUSD) || 0,
+        currency: tx.currency || 'USDT',
+        createdAt: created.toISOString(),
+      };
+    });
+
+    const totalHolders = allPlans.filter((p) => (Number(p.tokensHeld) || 0) > 0).length;
+
+    return {
+      totalTurnoverUSD: Number(totalTurnoverUSD.toFixed(2)),
+      totalHolders,
+      phaseSummaries,
+      recentPurchases,
+    };
+  } catch (error) {
+    console.error('Database query failed in getPublicPresaleStatsFromSql:', error);
+    throw new Error('Failed to load public presale statistics.', { cause: error });
   }
 }
 

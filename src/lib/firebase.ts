@@ -20,7 +20,15 @@ googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
 export { signInAnonymously };
 
 export async function getAuthHeaders(user?: User | null): Promise<Record<string, string>> {
-  const activeUser = user || auth.currentUser;
+  let activeUser = user || auth.currentUser;
+  if (!activeUser) {
+    try {
+      const cred = await signInAnonymously(auth);
+      activeUser = cred.user;
+    } catch (err) {
+      console.error('Auto anonymous sign-in failed:', err);
+    }
+  }
   if (!activeUser) {
     throw new Error('Authentication session required.');
   }

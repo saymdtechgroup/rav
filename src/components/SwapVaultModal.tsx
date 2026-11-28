@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { SOLIDITY_BLUEPRINTS, TOKEN_CONFIG } from '../data/solidityBlueprints';
+import { getActiveWalletProvider } from '../lib/walletProviders';
 
 export type SwapModalTab = 'vault' | 'wallet' | 'contracts';
 
@@ -79,10 +80,7 @@ export const SwapVaultModal: React.FC<SwapVaultModalProps> = ({
 
   const handleWatchToken = async (tokenKey: 'zUSD' | 'uBTC') => {
     const token = TOKEN_CONFIG[tokenKey];
-    const eth =
-      typeof window !== 'undefined'
-        ? (window as unknown as { ethereum?: { request: (args: unknown) => Promise<unknown> } }).ethereum
-        : undefined;
+    const eth = getActiveWalletProvider();
 
     if (eth) {
       try {
@@ -96,19 +94,19 @@ export const SwapVaultModal: React.FC<SwapVaultModalProps> = ({
               decimals: token.decimals,
               image: token.image,
             },
-          },
+          } as unknown as Record<string, unknown>,
         });
-        setStatusMsg({ text: `✓ ${token.symbol} Trust Wallet / MetaMask me add ho gaya!`, isError: false });
+        setStatusMsg({ text: `✓ ${token.symbol} aapke wallet me add ho gaya!`, isError: false });
       } catch {
         setStatusMsg({
-          text: `${token.symbol} info copy karke Trust Wallet > Add Custom Token (${TOKEN_CONFIG.networkName}) me paste karein.`,
+          text: `${token.symbol} info copy karke Wallet > Add Custom Token (${TOKEN_CONFIG.networkName}) me paste karein.`,
           isError: false,
         });
       }
     } else {
       navigator.clipboard?.writeText(token.contractAddress);
       setStatusMsg({
-        text: `${token.symbol} contract address copy ho gaya! Trust Wallet > "+" > Add Custom Token (${TOKEN_CONFIG.networkName}) me paste karein.`,
+        text: `${token.symbol} contract address copy ho gaya! Wallet > Add Custom Token (${TOKEN_CONFIG.networkName}) me paste karein.`,
         isError: false,
       });
     }

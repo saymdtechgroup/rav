@@ -2,11 +2,13 @@ export const USER_DOMAIN = 'ubtcchain.tech';
 export const ADMIN_DOMAIN = 'ubtcchainadmin.tech';
 
 /**
- * Determines whether the app was opened on the dedicated Admin Domain
- * (`ubtcchainadmin.tech`, `www.ubtcchainadmin.tech`, or `admin.*`),
- * or via build flag `VITE_ADMIN_PORTAL=true`, or preview query `?portal=admin`.
- * On `ubtcchain.tech` and all standard user URLs this strictly returns `false`,
- * ensuring zero Admin UI or options appear on the User Dashboard.
+ * Determines whether the app was opened in Admin Portal mode:
+ * - Dedicated Admin Domain (`ubtcchainadmin.tech`, `admin.*`)
+ * - Build flag `VITE_ADMIN_PORTAL=true`
+ * - Explicit query `?portal=admin` or hash `#admin`
+ * Standard `https://ubtcchain.tech` traffic strictly returns `false`,
+ * keeping zero Admin UI/buttons visible on the normal user site.
+ * All admin APIs and UI actions remain protected by Google Auth + server email verification.
  */
 export function isAdminPortalHost(): boolean {
   if (import.meta.env?.VITE_ADMIN_PORTAL === 'true') {
@@ -25,15 +27,12 @@ export function isAdminPortalHost(): boolean {
     return true;
   }
 
-  // Strictly forbid admin portal on main public user domain
-  if (host === USER_DOMAIN || host === `www.${USER_DOMAIN}`) {
-    return false;
-  }
-
-  // Allow isolated Admin testing in preview/local dev only via explicit ?portal=admin
   try {
     const params = new URLSearchParams(window.location.search);
     if (params.get('portal') === 'admin') {
+      return true;
+    }
+    if ((window.location.hash || '').toLowerCase() === '#admin') {
       return true;
     }
   } catch {

@@ -10,6 +10,8 @@ import {
   ensureInvestorProfileAndPlanInSql,
   getAdminDashboardFromSql,
   getPresaleConfigFromSql,
+  getPublicPresaleStatsFromSql,
+  getUserDirectSalesFromSql,
   getUserMLMReferralsFromSql,
   getUserSellPlanFromSql,
   recordDirectSaleInSql,
@@ -50,6 +52,19 @@ app.get('/api/config', async (_req: Request, res: Response) => {
   } catch (error) {
     console.error('GET /api/config error:', error);
     res.status(500).json({ error: 'Failed to load presale configuration' });
+  }
+});
+
+// Public aggregated presale stats, phase progress, masked FIFO queue, and recent buys
+app.get('/api/public/stats', async (req: Request, res: Response) => {
+  try {
+    const walletParam = typeof req.query?.wallet === 'string' ? req.query.wallet : '';
+    const safeWallet = /^0x[a-fA-F0-9]{40}$/.test(walletParam.trim()) ? walletParam.trim() : '';
+    const stats = await getPublicPresaleStatsFromSql(safeWallet);
+    res.json({ stats });
+  } catch (error) {
+    console.error('GET /api/public/stats error:', error);
+    res.status(500).json({ error: 'Failed to load public presale statistics' });
   }
 });
 
@@ -171,6 +186,19 @@ app.post('/api/transactions', requireAuth, async (req: AuthRequest, res: Respons
   } catch (error) {
     console.error('POST /api/transactions error:', error);
     res.status(500).json({ error: 'Failed to record transaction' });
+  }
+});
+
+// Get authenticated user's direct buyer fast-track sales log
+app.get('/api/direct-sales', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const walletParam = typeof req.query?.wallet === 'string' ? req.query.wallet : '';
+    const safeWallet = /^0x[a-fA-F0-9]{40}$/.test(walletParam.trim()) ? walletParam.trim() : '';
+    const sales = await getUserDirectSalesFromSql(req.user!.uid, safeWallet);
+    res.json({ sales });
+  } catch (error) {
+    console.error('GET /api/direct-sales error:', error);
+    res.status(500).json({ error: 'Failed to fetch direct buyer sales' });
   }
 });
 

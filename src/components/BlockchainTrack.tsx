@@ -1,40 +1,93 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useState } from 'react';
+import { PHASES, PublicPresaleStats } from '../types/presale';
 
-export const BlockchainTrack: React.FC = () => {
-  const blocks = useMemo(() => {
-    const hexChars = '0123456789abcdef';
-    const generateHash = () => {
-      let q = '0x';
-      for (let i = 0; i < 4; i++) q += hexChars[(Math.random() * 16) | 0];
-      q += '…';
-      for (let i = 0; i < 4; i++) q += hexChars[(Math.random() * 16) | 0];
-      return q;
+interface BlockchainTrackProps {
+  curPhase?: number;
+  chainId?: number;
+  publicStats?: PublicPresaleStats | null;
+}
+
+export const BlockchainTrack: React.FC<BlockchainTrackProps> = ({
+  curPhase = 0,
+  chainId = 56,
+  publicStats = null,
+}) => {
+  const [latestBlock, setLatestBlock] = useState<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const rpcUrl =
+      chainId === 97
+        ? 'https://data-seed-prebsc-1-s1.binance.org:8545/'
+        : 'https://bsc-dataseed.binance.org/';
+
+    const fetchBlock = async () => {
+      try {
+        const res = await fetch(rpcUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { result?: string };
+        if (active && data?.result) {
+          const parsed = parseInt(data.result, 16);
+          if (Number.isFinite(parsed) && parsed > 0) {
+            setLatestBlock(parsed);
+          }
+        }
+      } catch {
+        // ignore transient RPC errors
+      }
     };
 
-    const initialBlock = 19482301;
-    const items = [];
-    for (let i = 0; i < 10; i++) {
-      items.push({
-        num: (initialBlock + i).toLocaleString('en-US'),
-        hash: generateHash(),
-        delay: (i * 0.35).toFixed(2),
-      });
-    }
-    return items;
-  }, []);
+    void fetchBlock();
+    const timer = window.setInterval(() => void fetchBlock(), 15_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [chainId]);
+
+  const activePhase = PHASES[Math.min(3, Math.max(0, curPhase))];
+  const networkShort = chainId === 97 ? 'BSC Testnet (97)' : 'BSC Mainnet (56)';
+  const totalTurnover = publicStats?.totalTurnoverUSD || 0;
+  const totalHolders = publicStats?.totalHolders || 0;
+
+  const items = [
+    {
+      title: latestBlock ? `BSC #${latestBlock.toLocaleString('en-US')}` : networkShort,
+      sub: 'Live RPC Verified',
+    },
+    {
+      title: `${activePhase.name} · $${activePhase.price.toFixed(2)}`,
+      sub: curPhase > 3 ? 'Presale Complete' : 'Active Round',
+    },
+    {
+      title: `Turnover $${totalTurnover.toLocaleString('en-US', { maximumFractionDigits: 0 })}`,
+      sub: `${totalHolders.toLocaleString('en-US')} Verified Wallets`,
+    },
+    {
+      title: 'Listing Target $312.50',
+      sub: '21,000,000 Max Supply',
+    },
+    {
+      title: '80 / 10 / 10 Split',
+      sub: 'FIFO + Direct Fast-Track',
+    },
+  ];
 
   return (
     <div className="chain w-full" aria-hidden="true">
       <div className="track flex items-center">
-        {/* Render repeated list for continuous marquee loop */}
-        {[...blocks, ...blocks, ...blocks].map((blk, idx) => (
+        {[...items, ...items, ...items].map((item, idx) => (
           <div
             key={idx}
             className="blk select-none"
-            style={{ animationDelay: `${blk.delay}s` }}
+            style={{ animationDelay: `${(idx % 5) * 0.35}s` }}
           >
-            <b>Block #{blk.num}</b>
-            <span>{blk.hash}</span>
+            <b>{item.title}</b>
+            <span>{item.sub}</span>
           </div>
         ))}
       </div>

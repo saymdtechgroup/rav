@@ -109,8 +109,10 @@ export const ScreenProfile: React.FC<ScreenProfileProps> = ({
           </b>
           <small className="text-xs text-[#8fb0b8] block mt-0.5">
             {isAnonymous
-              ? `Trust Wallet session (${walletAddress.slice(0, 6)}…${walletAddress.slice(-4)}) auto-saves buys, locked plans & referrals.`
-              : 'Trust Wallet & MetaMask DApp users sync automatically without Gmail.'}
+              ? walletConnected && walletAddress
+                ? `Web3 wallet session (${walletAddress.slice(0, 6)}…${walletAddress.slice(-4)}) auto-saves buys, locked plans & referrals.`
+                : 'Anonymous ledger session active — connect your Web3 wallet to bind your address.'
+              : 'MetaMask, Trust Wallet, Binance, OKX & all EVM wallets sync automatically without Gmail.'}
           </small>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">

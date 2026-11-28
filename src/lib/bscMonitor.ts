@@ -1,4 +1,5 @@
 import { BrowserProvider, Contract, Interface, type Eip1193Provider } from 'ethers';
+import { getActiveWalletProvider } from './walletProviders';
 
 export interface BscReserveTelemetry {
   networkLabel: string;
@@ -235,6 +236,47 @@ async function callNativeBnbBalance(chainId: number, holderAddr: string): Promis
     'latest',
   ]);
   return { raw: parseHexUint(result), rpcUsed };
+}
+
+export interface WalletOnChainBalances {
+  bnbBalance: number;
+  usdtBalance: number;
+  ubtcOnChainBalance: number;
+}
+
+export async function fetchWalletTokenBalances(params: {
+  chainId: number;
+  walletAddress: string;
+  usdtContract: string;
+  ubtcContract: string;
+}): Promise<WalletOnChainBalances> {
+  if (!isValidEvmAddress(params.walletAddress)) {
+    return { bnbBalance: 0, usdtBalance: 0, ubtcOnChainBalance: 0 };
+  }
+  const activeChainId = params.chainId === 97 ? 97 : 56;
+  const hasUsdt = isValidEvmAddress(params.usdtContract);
+  const hasUbtc = isValidEvmAddress(params.ubtcContract);
+
+  const [bnbRes, usdtDec, ubtcDec] = await Promise.all([
+    callNativeBnbBalance(activeChainId, params.walletAddress).catch(() => ({ raw: BigInt(0), rpcUsed: '' })),
+    hasUsdt ? callErc20Decimals(activeChainId, params.usdtContract, 18) : Promise.resolve(18),
+    hasUbtc ? callErc20Decimals(activeChainId, params.ubtcContract, 18) : Promise.resolve(18),
+  ]);
+
+  const [usdtRaw, ubtcRaw] = await Promise.all([
+    hasUsdt
+      ? callErc20Balance(activeChainId, params.usdtContract, params.walletAddress).catch(() => BigInt(0))
+      : Promise.resolve(BigInt(0)),
+    hasUbtc
+      ? callErc20Balance(activeChainId, params.ubtcContract, params.walletAddress).catch(() => BigInt(0))
+      : Promise.resolve(BigInt(0)),
+  ]);
+
+  return {
+    bnbBalance: formatBigIntUnits(bnbRes.raw, 18, 4),
+    usdtBalance: formatBigIntUnits(usdtRaw, usdtDec, 2),
+    ubtcOnChainBalance: formatBigIntUnits(ubtcRaw, ubtcDec, 2),
+  };
 }
 
 export async function fetchBscReserveTelemetry(params: {
@@ -507,19 +549,10 @@ export async function executeUbtcAdminTx(params: {
     | 'openPublicTrading';
   args: unknown[];
 }): Promise<string> {
-  const eth =
-    typeof window !== 'undefined'
-      ? (
-          window as unknown as {
-            ethereum?: {
-              request: (payload: { method: string; params?: unknown[] }) => Promise<unknown>;
-            };
-          }
-        ).ethereum
-      : undefined;
+  const eth = getActiveWalletProvider();
 
   if (!eth) {
-    throw new Error('MetaMask ya Trust Wallet extension/browser connect karein.');
+    throw new Error('Pehle apna Web3 wallet (MetaMask, Trust Wallet, OKX, Binance etc.) connect karein.');
   }
   if (!isValidEvmAddress(params.ubtcContract)) {
     throw new Error('Pehle valid uBTC Contract address enter aur Save karein.');
@@ -692,19 +725,10 @@ export async function executeRouterMlmTx(params: {
   l1Percent: number;
   onFullVolume: boolean;
 }): Promise<string> {
-  const eth =
-    typeof window !== 'undefined'
-      ? (
-          window as unknown as {
-            ethereum?: {
-              request: (payload: { method: string; params?: unknown[] }) => Promise<unknown>;
-            };
-          }
-        ).ethereum
-      : undefined;
+  const eth = getActiveWalletProvider();
 
   if (!eth) {
-    throw new Error('MetaMask ya Trust Wallet connect karein.');
+    throw new Error('Pehle apna Web3 wallet connect karein.');
   }
   if (!isValidEvmAddress(params.presaleContract)) {
     throw new Error('Pehle valid Presale Router contract address Save karein.');

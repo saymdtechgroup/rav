@@ -1,11 +1,13 @@
 import React, { useState, useMemo } from 'react';
-import { DEFAULT_MLM_CONFIG } from '../data/rewardDefaults';
+import { DEFAULT_MLM_CONFIG, DEFAULT_REWARD_CONFIG } from '../data/rewardDefaults';
 import {
   MLMLevelInfo,
   MLMDownlineMember,
   MLMClaimRecord,
   MlmControlConfig,
+  RewardGlobalConfig,
   SellPlan,
+  UserRewardsStatus,
 } from '../types/presale';
 
 interface ScreenMLMProps {
@@ -15,34 +17,36 @@ interface ScreenMLMProps {
   onOpenBuy: () => void;
   liveMembers?: MLMDownlineMember[];
   liveBonusClaimableUSD?: number;
+  claimHistory?: MLMClaimRecord[];
   onClearLiveBonus?: () => void;
   referredByWallet?: string;
   mlmConfig?: MlmControlConfig;
   sellPlan?: SellPlan;
+  rewardsStatus?: UserRewardsStatus | null;
+  rewardConfig?: RewardGlobalConfig;
 }
 
 export const ScreenMLM: React.FC<ScreenMLMProps> = ({
   walletConnected,
   walletAddress,
   onToggleWallet,
-  onOpenBuy,
   liveMembers = [],
   liveBonusClaimableUSD = 0,
+  claimHistory = [],
   onClearLiveBonus,
   referredByWallet = '',
   mlmConfig,
   sellPlan,
+  rewardsStatus = null,
+  rewardConfig = DEFAULT_REWARD_CONFIG,
 }) => {
   const activeMlmRules = mlmConfig || DEFAULT_MLM_CONFIG;
-  // Referral code & dynamic link
-  const activeWallet = walletConnected
-    ? walletAddress
-    : '0x7a3F9c1e5B2d48a6C0e91d7B3f4A8c2E9f2c0A1b';
-  const userRefCode = walletConnected
+  const hasConnectedWallet = walletConnected && /^0x[a-fA-F0-9]{40}$/.test(walletAddress);
+  const userRefCode = hasConnectedWallet
     ? `UBTC-${walletAddress.slice(2, 6).toUpperCase()}`
-    : 'UBTC-777';
-  const originUrl = typeof window !== 'undefined' ? window.location.origin : 'https://ubtc-presale.io';
-  const referralLink = `${originUrl}/?ref=${activeWallet}`;
+    : '';
+  const originUrl = typeof window !== 'undefined' ? window.location.origin : 'https://ubtcchain.tech';
+  const referralLink = hasConnectedWallet ? `${originUrl}/?ref=${walletAddress}` : '';
 
   // Copy feedback state
   const [copiedLink, setCopiedLink] = useState(false);
@@ -53,9 +57,7 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
   const [selectedLevelFilter, setSelectedLevelFilter] = useState<number | 'all' | 'l4_10' | 'l11_20'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Claim state (base seed claimable + live earned commission from BuyModal)
-  const [baseClaimableBalance, setBaseClaimableBalance] = useState<number>(1240.5);
-  const claimableBalance = Number((baseClaimableBalance + liveBonusClaimableUSD).toFixed(2));
+  const claimableBalance = Number(liveBonusClaimableUSD.toFixed(2));
   const [isClaiming, setIsClaiming] = useState(false);
   const [claimSuccessMsg, setClaimSuccessMsg] = useState<string | null>(null);
 
@@ -64,252 +66,37 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
   const [calcAvgInvestment, setCalcAvgInvestment] = useState<number>(500);
   const [calcDuplication, setCalcDuplication] = useState<number>(3); // each member refers 3
 
-  // Level income configuration & stats (20 Levels Hybrid Pro 17.5% Plan)
-  // L1: 8%, L2: 3%, L3: 1.5%, L4-5: 1.0%, L6-10: 0.4%, L11-20: 0.1%
-  const baseLevelStats: MLMLevelInfo[] = [
-    {
-      level: 1,
-      ratePercent: 8.0,
-      name: 'Level 1 (Direct)',
-      memberCount: 28,
-      activeCount: 24,
-      totalVolumeUSD: 28000,
-      totalTokensBought: 56000,
-      earnedIncomeUSD: 2240.0,
-      earnedTokensUBTC: 4480,
-    },
-    {
-      level: 2,
-      ratePercent: 3.0,
-      name: 'Level 2 (Tier 2)',
-      memberCount: 54,
-      activeCount: 48,
-      totalVolumeUSD: 36000,
-      totalTokensBought: 72000,
-      earnedIncomeUSD: 1080.0,
-      earnedTokensUBTC: 2160,
-    },
-    {
-      level: 3,
-      ratePercent: 1.5,
-      name: 'Level 3 (Tier 3)',
-      memberCount: 72,
-      activeCount: 62,
-      totalVolumeUSD: 42000,
-      totalTokensBought: 84000,
-      earnedIncomeUSD: 630.0,
-      earnedTokensUBTC: 1260,
-    },
-    {
-      level: 4,
-      ratePercent: 1.0,
-      name: 'Level 4 (Tier 4)',
-      memberCount: 45,
-      activeCount: 38,
-      totalVolumeUSD: 26000,
-      totalTokensBought: 52000,
-      earnedIncomeUSD: 260.0,
-      earnedTokensUBTC: 520,
-    },
-    {
-      level: 5,
-      ratePercent: 1.0,
-      name: 'Level 5 (Tier 5)',
-      memberCount: 38,
-      activeCount: 32,
-      totalVolumeUSD: 22000,
-      totalTokensBought: 44000,
-      earnedIncomeUSD: 220.0,
-      earnedTokensUBTC: 440,
-    },
-    {
-      level: 6,
-      ratePercent: 0.4,
-      name: 'Level 6 (Tier 6)',
-      memberCount: 32,
-      activeCount: 27,
-      totalVolumeUSD: 18000,
-      totalTokensBought: 36000,
-      earnedIncomeUSD: 72.0,
-      earnedTokensUBTC: 144,
-    },
-    {
-      level: 7,
-      ratePercent: 0.4,
-      name: 'Level 7 (Tier 7)',
-      memberCount: 28,
-      activeCount: 22,
-      totalVolumeUSD: 15000,
-      totalTokensBought: 30000,
-      earnedIncomeUSD: 60.0,
-      earnedTokensUBTC: 120,
-    },
-    {
-      level: 8,
-      ratePercent: 0.4,
-      name: 'Level 8 (Tier 8)',
-      memberCount: 24,
-      activeCount: 19,
-      totalVolumeUSD: 12000,
-      totalTokensBought: 24000,
-      earnedIncomeUSD: 48.0,
-      earnedTokensUBTC: 96,
-    },
-    {
-      level: 9,
-      ratePercent: 0.4,
-      name: 'Level 9 (Tier 9)',
-      memberCount: 20,
-      activeCount: 16,
-      totalVolumeUSD: 10000,
-      totalTokensBought: 20000,
-      earnedIncomeUSD: 40.0,
-      earnedTokensUBTC: 80,
-    },
-    {
-      level: 10,
-      ratePercent: 0.4,
-      name: 'Level 10 (Tier 10)',
-      memberCount: 18,
-      activeCount: 14,
-      totalVolumeUSD: 8500,
-      totalTokensBought: 17000,
-      earnedIncomeUSD: 34.0,
-      earnedTokensUBTC: 68,
-    },
-    {
-      level: 11,
-      ratePercent: 0.1,
-      name: 'Level 11 (Tier 11)',
-      memberCount: 16,
-      activeCount: 12,
-      totalVolumeUSD: 7000,
-      totalTokensBought: 14000,
-      earnedIncomeUSD: 7.0,
-      earnedTokensUBTC: 14,
-    },
-    {
-      level: 12,
-      ratePercent: 0.1,
-      name: 'Level 12 (Tier 12)',
-      memberCount: 14,
-      activeCount: 10,
-      totalVolumeUSD: 6000,
-      totalTokensBought: 12000,
-      earnedIncomeUSD: 6.0,
-      earnedTokensUBTC: 12,
-    },
-    {
-      level: 13,
-      ratePercent: 0.1,
-      name: 'Level 13 (Tier 13)',
-      memberCount: 12,
-      activeCount: 9,
-      totalVolumeUSD: 5000,
-      totalTokensBought: 10000,
-      earnedIncomeUSD: 5.0,
-      earnedTokensUBTC: 10,
-    },
-    {
-      level: 14,
-      ratePercent: 0.1,
-      name: 'Level 14 (Tier 14)',
-      memberCount: 10,
-      activeCount: 8,
-      totalVolumeUSD: 4200,
-      totalTokensBought: 8400,
-      earnedIncomeUSD: 4.2,
-      earnedTokensUBTC: 8.4,
-    },
-    {
-      level: 15,
-      ratePercent: 0.1,
-      name: 'Level 15 (Tier 15)',
-      memberCount: 8,
-      activeCount: 6,
-      totalVolumeUSD: 3500,
-      totalTokensBought: 7000,
-      earnedIncomeUSD: 3.5,
-      earnedTokensUBTC: 7,
-    },
-    {
-      level: 16,
-      ratePercent: 0.1,
-      name: 'Level 16 (Tier 16)',
-      memberCount: 7,
-      activeCount: 5,
-      totalVolumeUSD: 3000,
-      totalTokensBought: 6000,
-      earnedIncomeUSD: 3.0,
-      earnedTokensUBTC: 6,
-    },
-    {
-      level: 17,
-      ratePercent: 0.1,
-      name: 'Level 17 (Tier 17)',
-      memberCount: 6,
-      activeCount: 4,
-      totalVolumeUSD: 2500,
-      totalTokensBought: 5000,
-      earnedIncomeUSD: 2.5,
-      earnedTokensUBTC: 5,
-    },
-    {
-      level: 18,
-      ratePercent: 0.1,
-      name: 'Level 18 (Tier 18)',
-      memberCount: 5,
-      activeCount: 3,
-      totalVolumeUSD: 2000,
-      totalTokensBought: 4000,
-      earnedIncomeUSD: 2.0,
-      earnedTokensUBTC: 4,
-    },
-    {
-      level: 19,
-      ratePercent: 0.1,
-      name: 'Level 19 (Tier 19)',
-      memberCount: 4,
-      activeCount: 3,
-      totalVolumeUSD: 1500,
-      totalTokensBought: 3000,
-      earnedIncomeUSD: 1.5,
-      earnedTokensUBTC: 3,
-    },
-    {
-      level: 20,
-      ratePercent: 0.1,
-      name: 'Level 20 (Tier 20)',
-      memberCount: 3,
-      activeCount: 2,
-      totalVolumeUSD: 1200,
-      totalTokensBought: 2400,
-      earnedIncomeUSD: 1.2,
-      earnedTokensUBTC: 2.4,
-    },
+  // Level income configuration & live stats strictly from PostgreSQL referrals (20 Levels Hybrid Pro 17.5% Plan)
+  const levelRatesDefault = [
+    8.0, 3.0, 1.5, 1.0, 1.0,
+    0.4, 0.4, 0.4, 0.4, 0.4,
+    0.1, 0.1, 0.1, 0.1, 0.1,
+    0.1, 0.1, 0.1, 0.1, 0.1,
   ];
 
-  // Aggregate live Level 1 purchases from BuyModal
-  const liveL1Count = liveMembers.length;
-  const liveL1VolumeUSD = liveMembers.reduce((sum, m) => sum + m.totalInvestedUSD, 0);
-  const liveL1Tokens = liveMembers.reduce((sum, m) => sum + m.tokensBought, 0);
-  const liveL1IncomeUSD = liveMembers.reduce((sum, m) => sum + m.commissionEarnedUSD, 0);
-
-  const levelStats: MLMLevelInfo[] = baseLevelStats.map((lvl) => {
-    const rule = activeMlmRules.levelRules?.find((r) => r.level === lvl.level);
-    const liveRate = rule ? rule.ratePercent : lvl.ratePercent;
-    const isL1Live = lvl.level === 1 && liveL1Count > 0;
-    const totalVol = isL1Live ? Number((lvl.totalVolumeUSD + liveL1VolumeUSD).toFixed(2)) : lvl.totalVolumeUSD;
-    const earnedUSD = isL1Live ? Number((lvl.earnedIncomeUSD + liveL1IncomeUSD).toFixed(2)) : lvl.earnedIncomeUSD;
+  const levelStats: MLMLevelInfo[] = levelRatesDefault.map((defaultRate, idx) => {
+    const levelNum = idx + 1;
+    const rule = activeMlmRules.levelRules?.find((r) => r.level === levelNum);
+    const liveRate = rule ? rule.ratePercent : defaultRate;
+    const membersInLevel = liveMembers.filter((m) => m.level === levelNum);
+    const activeInLevel = membersInLevel.filter((m) => m.status === 'active').length;
+    const totalVol = Number(
+      membersInLevel.reduce((sum, m) => sum + (m.totalInvestedUSD || 0), 0).toFixed(2)
+    );
+    const totalTokens = membersInLevel.reduce((sum, m) => sum + (m.tokensBought || 0), 0);
+    const earnedUSD = Number(
+      membersInLevel.reduce((sum, m) => sum + (m.commissionEarnedUSD || 0), 0).toFixed(2)
+    );
     return {
-      ...lvl,
+      level: levelNum,
       ratePercent: liveRate,
-      memberCount: isL1Live ? lvl.memberCount + liveL1Count : lvl.memberCount,
-      activeCount: isL1Live ? lvl.activeCount + liveL1Count : lvl.activeCount,
+      name: levelNum === 1 ? 'Level 1 (Direct)' : `Level ${levelNum} (Tier ${levelNum})`,
+      memberCount: membersInLevel.length,
+      activeCount: activeInLevel,
       totalVolumeUSD: totalVol,
-      totalTokensBought: isL1Live ? lvl.totalTokensBought + liveL1Tokens : lvl.totalTokensBought,
+      totalTokensBought: totalTokens,
       earnedIncomeUSD: earnedUSD,
-      earnedTokensUBTC: isL1Live ? Number((lvl.earnedTokensUBTC + liveL1IncomeUSD / 0.5).toFixed(2)) : lvl.earnedTokensUBTC,
+      earnedTokensUBTC: Number((earnedUSD / 0.5).toFixed(2)),
     };
   });
 
@@ -360,243 +147,20 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
       .toFixed(2)
   );
 
-  // Mock downline members list across tiers (L1 to L20)
-  const seedDownlineMembers: MLMDownlineMember[] = [
-    {
-      id: 'mem-1',
-      wallet: '0x9c3f…1a22',
-      level: 1,
-      joinDate: '2026-11-09 18:24',
-      totalInvestedUSD: 2500,
-      tokensBought: 5000,
-      commissionEarnedUSD: 200.0, // 8% of 2500
-      status: 'active',
-      referredBy: 'You',
-      avatarSeed: 'A',
-    },
-    {
-      id: 'mem-2',
-      wallet: '0x3d9a…4b12',
-      level: 1,
-      joinDate: '2026-11-09 14:10',
-      totalInvestedUSD: 4000,
-      tokensBought: 8000,
-      commissionEarnedUSD: 320.0, // 8% of 4000
-      status: 'active',
-      referredBy: 'You',
-      avatarSeed: 'B',
-    },
-    {
-      id: 'mem-3',
-      wallet: '0x12ea…7c45',
-      level: 1,
-      joinDate: '2026-11-08 22:05',
-      totalInvestedUSD: 1200,
-      tokensBought: 2400,
-      commissionEarnedUSD: 96.0, // 8% of 1200
-      status: 'active',
-      referredBy: 'You',
-      avatarSeed: 'C',
-    },
-    {
-      id: 'mem-4',
-      wallet: '0x88c2…11ee',
-      level: 2,
-      joinDate: '2026-11-09 09:30',
-      totalInvestedUSD: 3000,
-      tokensBought: 6000,
-      commissionEarnedUSD: 90.0, // 3% of 3000
-      status: 'active',
-      referredBy: '0x9c3f…1a22',
-      avatarSeed: 'D',
-    },
-    {
-      id: 'mem-5',
-      wallet: '0x41e0…88bb',
-      level: 2,
-      joinDate: '2026-11-08 17:15',
-      totalInvestedUSD: 1800,
-      tokensBought: 3600,
-      commissionEarnedUSD: 54.0, // 3% of 1800
-      status: 'active',
-      referredBy: '0x3d9a…4b12',
-      avatarSeed: 'E',
-    },
-    {
-      id: 'mem-6',
-      wallet: '0x72c8…3fa1',
-      level: 2,
-      joinDate: '2026-11-07 19:40',
-      totalInvestedUSD: 5000,
-      tokensBought: 10000,
-      commissionEarnedUSD: 150.0, // 3% of 5000
-      status: 'active',
-      referredBy: '0x12ea…7c45',
-      avatarSeed: 'F',
-    },
-    {
-      id: 'mem-7',
-      wallet: '0xbf90…1234',
-      level: 3,
-      joinDate: '2026-11-08 11:22',
-      totalInvestedUSD: 2000,
-      tokensBought: 4000,
-      commissionEarnedUSD: 20.0, // 1% of 2000
-      status: 'active',
-      referredBy: '0x88c2…11ee',
-      avatarSeed: 'G',
-    },
-    {
-      id: 'mem-8',
-      wallet: '0x64e2…a90c',
-      level: 3,
-      joinDate: '2026-11-07 16:50',
-      totalInvestedUSD: 1500,
-      tokensBought: 3000,
-      commissionEarnedUSD: 15.0, // 1% of 1500
-      status: 'active',
-      referredBy: '0x41e0…88bb',
-      avatarSeed: 'H',
-    },
-    {
-      id: 'mem-9',
-      wallet: '0x18ab…55dd',
-      level: 4,
-      joinDate: '2026-11-06 20:14',
-      totalInvestedUSD: 3500,
-      tokensBought: 7000,
-      commissionEarnedUSD: 17.50, // 0.5% of 3500
-      status: 'active',
-      referredBy: '0xbf90…1234',
-      avatarSeed: 'I',
-    },
-    {
-      id: 'mem-10',
-      wallet: '0xe34f…8921',
-      level: 5,
-      joinDate: '2026-11-05 13:08',
-      totalInvestedUSD: 1000,
-      tokensBought: 2000,
-      commissionEarnedUSD: 5.0, // 0.5% of 1000
-      status: 'active',
-      referredBy: '0x18ab…55dd',
-      avatarSeed: 'J',
-    },
-    {
-      id: 'mem-11',
-      wallet: '0x55d1…3e8a',
-      level: 6,
-      joinDate: '2026-11-04 15:40',
-      totalInvestedUSD: 1600,
-      tokensBought: 3200,
-      commissionEarnedUSD: 8.0, // 0.5% of 1600
-      status: 'active',
-      referredBy: '0xe34f…8921',
-      avatarSeed: 'K',
-    },
-    {
-      id: 'mem-12',
-      wallet: '0x7a81…99cc',
-      level: 8,
-      joinDate: '2026-11-03 11:15',
-      totalInvestedUSD: 2200,
-      tokensBought: 4400,
-      commissionEarnedUSD: 11.0, // 0.5% of 2200
-      status: 'active',
-      referredBy: '0x55d1…3e8a',
-      avatarSeed: 'L',
-    },
-    {
-      id: 'mem-13',
-      wallet: '0xcc34…11de',
-      level: 10,
-      joinDate: '2026-11-02 09:20',
-      totalInvestedUSD: 1500,
-      tokensBought: 3000,
-      commissionEarnedUSD: 7.5, // 0.5% of 1500
-      status: 'active',
-      referredBy: '0x7a81…99cc',
-      avatarSeed: 'M',
-    },
-    {
-      id: 'mem-14',
-      wallet: '0x44f2…8b01',
-      level: 12,
-      joinDate: '2026-11-01 17:35',
-      totalInvestedUSD: 3000,
-      tokensBought: 6000,
-      commissionEarnedUSD: 6.0, // 0.2% of 3000
-      status: 'active',
-      referredBy: '0xcc34…11de',
-      avatarSeed: 'N',
-    },
-    {
-      id: 'mem-15',
-      wallet: '0x91da…5a44',
-      level: 15,
-      joinDate: '2026-10-30 14:10',
-      totalInvestedUSD: 2500,
-      tokensBought: 5000,
-      commissionEarnedUSD: 5.0, // 0.2% of 2500
-      status: 'active',
-      referredBy: '0x44f2…8b01',
-      avatarSeed: 'O',
-    },
-    {
-      id: 'mem-16',
-      wallet: '0x0f2b…7e99',
-      level: 20,
-      joinDate: '2026-10-28 12:00',
-      totalInvestedUSD: 1200,
-      tokensBought: 2400,
-      commissionEarnedUSD: 2.4, // 0.2% of 1200
-      status: 'active',
-      referredBy: '0x91da…5a44',
-      avatarSeed: 'P',
-    },
-    {
-      id: 'mem-17',
-      wallet: '0x20bd…f01a',
-      level: 1,
-      joinDate: '2026-11-09 23:45',
-      totalInvestedUSD: 0,
-      tokensBought: 0,
-      commissionEarnedUSD: 0.0,
-      status: 'pending',
-      referredBy: 'You',
-      avatarSeed: 'Q',
-    },
-  ];
+  const downlineMembers = liveMembers;
 
-  // Past claim payouts
-  const [claimHistory, setClaimHistory] = useState<MLMClaimRecord[]>([
-    {
-      id: 'cl-1',
-      txHash: '0x4f12…88ca',
-      amountUSD: 1850.0,
-      date: '2026-11-05 14:30',
-      status: 'completed',
-    },
-    {
-      id: 'cl-2',
-      txHash: '0x9923…10ff',
-      amountUSD: 1420.5,
-      date: '2026-11-01 10:15',
-      status: 'completed',
-    },
-    {
-      id: 'cl-3',
-      txHash: '0x31fa…55aa',
-      amountUSD: 560.0,
-      date: '2026-10-25 18:40',
-      status: 'completed',
-    },
-  ]);
-
-  const downlineMembers = useMemo(
-    () => [...liveMembers, ...seedDownlineMembers],
-    [liveMembers]
-  );
+  // Dynamic Rank badge
+  const unlockedRankBadge = useMemo(() => {
+    const rDirects = rewardsStatus?.directsCount || 0;
+    const rVol = rewardsStatus?.teamVolumeUSD || 0;
+    const rHeld = Math.max(rewardsStatus?.tokensHeld || 0, sellPlan?.tokensHeld || 0);
+    const minHold = rewardConfig.adminSettings?.minHoldingUBTCForRank || 0;
+    const achieved = (rewardConfig.rankTiers || []).filter(
+      (t) => rDirects >= t.requiredDirects && rVol >= t.requiredTeamVolumeUSD && rHeld >= minHold
+    );
+    const top = achieved.length > 0 ? achieved[achieved.length - 1] : null;
+    return top ? `${top.badgeIcon} ${top.rankTitle} ›` : '🏆 Rank Rewards ›';
+  }, [rewardsStatus, sellPlan, rewardConfig]);
 
   // Filtered members list
   const filteredMembers = useMemo(() => {
@@ -621,6 +185,7 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
 
   // Handle Copy Link
   const handleCopyLink = () => {
+    if (!referralLink) return;
     navigator.clipboard.writeText(referralLink);
     setCopiedLink(true);
     setTimeout(() => setCopiedLink(false), 2500);
@@ -628,6 +193,7 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
 
   // Handle Copy Code
   const handleCopyCode = () => {
+    if (!userRefCode) return;
     navigator.clipboard.writeText(userRefCode);
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 2500);
@@ -635,6 +201,10 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
 
   // Handle Claim Rewards ($10 Min Withdrawal + 5% Admin Withdrawal Fee)
   const handleClaimIncome = () => {
+    if (!hasConnectedWallet) {
+      onToggleWallet();
+      return;
+    }
     if (claimableBalance < 10) {
       setClaimSuccessMsg(
         `⚠️ Minimum withdrawal $10.00 USDT hai (current balance: $${claimableBalance.toFixed(2)}).`
@@ -647,22 +217,13 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
       const grossAmount = claimableBalance;
       const feeAmount = Number((grossAmount * 0.05).toFixed(2));
       const netAmount = Number((grossAmount - feeAmount).toFixed(2));
-      const newClaim: MLMClaimRecord = {
-        id: `cl-${Date.now()}`,
-        txHash: `0x${Math.random().toString(16).substring(2, 6)}…${Math.random().toString(16).substring(2, 6)}`,
-        amountUSD: netAmount,
-        date: new Date().toISOString().replace('T', ' ').substring(0, 16),
-        status: 'completed',
-      };
-      setClaimHistory((prev) => [newClaim, ...prev]);
-      setBaseClaimableBalance(0);
       onClearLiveBonus?.();
       setIsClaiming(false);
       setClaimSuccessMsg(
         `🎉 Withdrawn $${netAmount.toFixed(2)} Net USDT to your wallet! (Gross $${grossAmount.toFixed(2)} - 5% Admin Fee: $${feeAmount.toFixed(2)})`
       );
       setTimeout(() => setClaimSuccessMsg(null), 5000);
-    }, 1200);
+    }, 600);
   };
 
   // Calculate simulated projection across all 20 levels (Hybrid Pro 17.5% Plan)
@@ -746,8 +307,7 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
               className="px-3 py-1.5 rounded-xl bg-[#173246] hover:bg-[#0b7f86] border border-[#1d3a4c] text-xs font-semibold text-[#3ddbd0] hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
               title="View Rank Rewards page"
             >
-              <span>💎</span>
-              <span>Diamond Rank 4 ›</span>
+              <span>{unlockedRankBadge}</span>
             </a>
             <button
               type="button"
@@ -766,82 +326,97 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
         </div>
 
         {/* Referral Link & Code Box */}
-        <div className="mt-4 pt-4 border-t border-[#1d3a4c]/60 grid grid-cols-1 md:grid-cols-2 gap-3">
-          {/* Shareable Link */}
-          <div className="bg-[#0b1f31]/90 rounded-2xl p-3 border border-[#1d3a4c]">
-            <div className="flex items-center justify-between mb-1">
-              <span className="text-[11px] text-[#8fb0b8] font-medium">Your Unique Referral Link</span>
-              {referredByWallet && (
-                <span className="text-[10px] font-mono text-[#34e0a1]">
-                  Bound Upline: {referredByWallet.slice(0, 6)}…{referredByWallet.slice(-4)}
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                readOnly
-                value={referralLink}
-                className="w-full bg-transparent border-0 text-white font-mono text-xs outline-none select-all truncate"
-              />
-              <button
-                type="button"
-                onClick={handleCopyLink}
-                className="px-2.5 py-1.5 rounded-lg bg-[#0b7f86] hover:bg-[#3ddbd0] hover:text-[#04202a] text-white text-xs font-semibold transition-all shrink-0 cursor-pointer"
-              >
-                {copiedLink ? '✓ Copied' : 'Copy'}
-              </button>
-            </div>
-          </div>
-
-          {/* Referral Code & Social Sharing */}
-          <div className="bg-[#0b1f31]/90 rounded-2xl p-3 border border-[#1d3a4c] flex items-center justify-between gap-3">
-            <div>
-              <span className="text-[11px] text-[#8fb0b8] block font-medium">Your Invite Code</span>
-              <div className="flex items-center gap-2 mt-0.5">
-                <span className="text-white font-mono font-bold text-sm tracking-wider">{userRefCode}</span>
+        {hasConnectedWallet ? (
+          <div className="mt-4 pt-4 border-t border-[#1d3a4c]/60 grid grid-cols-1 md:grid-cols-2 gap-3">
+            {/* Shareable Link */}
+            <div className="bg-[#0b1f31]/90 rounded-2xl p-3 border border-[#1d3a4c]">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[11px] text-[#8fb0b8] font-medium">Your Unique Referral Link</span>
+                {referredByWallet && (
+                  <span className="text-[10px] font-mono text-[#34e0a1]">
+                    Bound Upline: {referredByWallet.slice(0, 6)}…{referredByWallet.slice(-4)}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  readOnly
+                  value={referralLink}
+                  className="w-full bg-transparent border-0 text-white font-mono text-xs outline-none select-all truncate"
+                />
                 <button
                   type="button"
-                  onClick={handleCopyCode}
-                  className="text-xs text-[#3ddbd0] hover:underline cursor-pointer"
+                  onClick={handleCopyLink}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#0b7f86] hover:bg-[#3ddbd0] hover:text-[#04202a] text-white text-xs font-semibold transition-all shrink-0 cursor-pointer"
                 >
-                  {copiedCode ? '✓' : 'Copy'}
+                  {copiedLink ? '✓ Copied' : 'Copy'}
                 </button>
               </div>
             </div>
 
-            {/* Quick Share Buttons */}
-            <div className="flex items-center gap-1.5">
-              <a
-                href={`https://wa.me/?text=Join%20the%20uBTC%20presale%20using%20my%20referral%20link:%20${encodeURIComponent(referralLink)}`}
-                target="_blank"
-                rel="noreferrer"
-                className="w-8 h-8 rounded-lg bg-[#173246] hover:bg-[#25D366] hover:text-white text-[#8fb0b8] grid place-items-center text-xs transition-colors"
-                title="Share on WhatsApp"
-              >
-                💬
-              </a>
-              <a
-                href={`https://t.me/share/url?url=${encodeURIComponent(referralLink)}&text=Join%20uBTC%20presale%20now!`}
-                target="_blank"
-                rel="noreferrer"
-                className="w-8 h-8 rounded-lg bg-[#173246] hover:bg-[#0088cc] hover:text-white text-[#8fb0b8] grid place-items-center text-xs transition-colors"
-                title="Share on Telegram"
-              >
-                ✈️
-              </a>
-              <a
-                href={`https://twitter.com/intent/tweet?text=Join%20uBTC%20presale%20with%20my%20referral:%20${encodeURIComponent(referralLink)}`}
-                target="_blank"
-                rel="noreferrer"
-                className="w-8 h-8 rounded-lg bg-[#173246] hover:bg-[#1DA1F2] hover:text-white text-[#8fb0b8] grid place-items-center text-xs transition-colors"
-                title="Share on X"
-              >
-                𝕏
-              </a>
+            {/* Referral Code & Social Sharing */}
+            <div className="bg-[#0b1f31]/90 rounded-2xl p-3 border border-[#1d3a4c] flex items-center justify-between gap-3">
+              <div>
+                <span className="text-[11px] text-[#8fb0b8] block font-medium">Your Invite Code</span>
+                <div className="flex items-center gap-2 mt-0.5">
+                  <span className="text-white font-mono font-bold text-sm tracking-wider">{userRefCode}</span>
+                  <button
+                    type="button"
+                    onClick={handleCopyCode}
+                    className="text-xs text-[#3ddbd0] hover:underline cursor-pointer"
+                  >
+                    {copiedCode ? '✓' : 'Copy'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Quick Share Buttons */}
+              <div className="flex items-center gap-1.5">
+                <a
+                  href={`https://wa.me/?text=Join%20the%20uBTC%20presale%20using%20my%20referral%20link:%20${encodeURIComponent(referralLink)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-8 h-8 rounded-lg bg-[#173246] hover:bg-[#25D366] hover:text-white text-[#8fb0b8] grid place-items-center text-xs transition-colors"
+                  title="Share on WhatsApp"
+                >
+                  💬
+                </a>
+                <a
+                  href={`https://t.me/share/url?url=${encodeURIComponent(referralLink)}&text=Join%20uBTC%20presale%20now!`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-8 h-8 rounded-lg bg-[#173246] hover:bg-[#0088cc] hover:text-white text-[#8fb0b8] grid place-items-center text-xs transition-colors"
+                  title="Share on Telegram"
+                >
+                  ✈️
+                </a>
+                <a
+                  href={`https://twitter.com/intent/tweet?text=Join%20uBTC%20presale%20with%20my%20referral:%20${encodeURIComponent(referralLink)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-8 h-8 rounded-lg bg-[#173246] hover:bg-[#1DA1F2] hover:text-white text-[#8fb0b8] grid place-items-center text-xs transition-colors"
+                  title="Share on X"
+                >
+                  𝕏
+                </a>
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          <div className="mt-4 pt-4 border-t border-[#1d3a4c]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <span className="text-xs text-[#8fb0b8]">
+              Apna personal Referral Link aur Team Dashboard unlock karne ke liye apna real Web3 wallet connect karein.
+            </span>
+            <button
+              type="button"
+              onClick={onToggleWallet}
+              className="px-4 py-2 rounded-xl bg-[#0b7f86] hover:brightness-110 text-white text-xs font-bold shrink-0 cursor-pointer"
+            >
+              Connect Wallet
+            </button>
+          </div>
+        )}
 
         {/* Admin-Controlled MLM Eligibility & Active Rules Status */}
         <div className="mt-3 p-3 rounded-xl bg-[#081826]/90 border border-[#1d3a4c] grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
@@ -1509,29 +1084,35 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
         </div>
 
         <div className="space-y-2">
-          {claimHistory.map((cl) => (
-            <div
-              key={cl.id}
-              className="flex justify-between items-center p-3 rounded-xl bg-[#0b1f31] border border-[#1d3a4c] text-xs font-mono"
-            >
-              <div className="flex items-center gap-2.5">
-                <span className="w-7 h-7 rounded-lg bg-[#34e0a1]/15 text-[#34e0a1] grid place-items-center font-sans font-bold">
-                  ✓
-                </span>
-                <div>
-                  <span className="text-white font-bold block">${cl.amountUSD.toFixed(2)} USDT</span>
-                  <span className="text-[11px] text-[#8fb0b8] block">{cl.date}</span>
+          {claimHistory.length === 0 ? (
+            <div className="py-5 text-center text-xs text-[#8fb0b8] bg-[#0b1f31] border border-[#1d3a4c] rounded-xl">
+              Abhi tak koi commission claim record nahi hua hai.
+            </div>
+          ) : (
+            claimHistory.map((cl) => (
+              <div
+                key={cl.id}
+                className="flex justify-between items-center p-3 rounded-xl bg-[#0b1f31] border border-[#1d3a4c] text-xs font-mono"
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="w-7 h-7 rounded-lg bg-[#34e0a1]/15 text-[#34e0a1] grid place-items-center font-sans font-bold">
+                    ✓
+                  </span>
+                  <div>
+                    <span className="text-white font-bold block">${cl.amountUSD.toFixed(2)} USDT</span>
+                    <span className="text-[11px] text-[#8fb0b8] block">{cl.date}</span>
+                  </div>
+                </div>
+
+                <div className="text-right">
+                  <span className="text-[#3ddbd0] block hover:underline cursor-pointer">
+                    {cl.txHash} ↗
+                  </span>
+                  <span className="text-[10px] text-[#34e0a1] block">Confirmed</span>
                 </div>
               </div>
-
-              <div className="text-right">
-                <span className="text-[#3ddbd0] block hover:underline cursor-pointer">
-                  {cl.txHash} ↗
-                </span>
-                <span className="text-[10px] text-[#34e0a1] block">Confirmed</span>
-              </div>
-            </div>
-          ))}
+            ))
+          )}
         </div>
       </div>
     </div>

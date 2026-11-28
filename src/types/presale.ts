@@ -392,4 +392,31 @@ export interface AdminInvestorRecord {
   sellPlan: SellPlan;
 }
 
+export interface PublicPhaseSummary {
+  phaseId: number;
+  tokensSold: number;
+  raisedUSD: number;
+  queuedTokens: number;
+  filledTokens: number;
+  fifoOrders: FIFOOrder[];
+}
+
+export interface PublicPurchaseItem {
+  id: string;
+  walletMasked: string;
+  phaseId: number;
+  phaseName: string;
+  tokensUBTC: number;
+  amountUSD: number;
+  currency: string;
+  createdAt: string;
+}
+
+export interface PublicPresaleStats {
+  totalTurnoverUSD: number;
+  totalHolders: number;
+  phaseSummaries: Record<number, PublicPhaseSummary>;
+  recentPurchases: PublicPurchaseItem[];
+}
+
 export type ScreenId = 'goal' | 'home' | 'fifo' | 'mlm' | 'rewards' | 'insights' | 'profile' | 'admin';

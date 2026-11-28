@@ -2,11 +2,13 @@ import type { User } from 'firebase/auth';
 import { getAuthHeaders, isAdminUser } from './firebase';
 import {
   SellPlan,
+  MLMClaimRecord,
   MLMDownlineMember,
   DirectBuyerSaleRecord,
   TransactionRecord,
   TransactionType,
   PresaleGlobalConfig,
+  PublicPresaleStats,
   AdminInvestorRecord,
   RewardGlobalConfig,
   UserRewardsStatus,
@@ -203,7 +205,11 @@ export function subscribeToUserSellPlan(
 
 export function subscribeToMLMReferrals(
   user: User,
-  onUpdate: (members: MLMDownlineMember[], unclaimedBonusUSD: number) => void
+  onUpdate: (
+    members: MLMDownlineMember[],
+    unclaimedBonusUSD: number,
+    claimHistory: MLMClaimRecord[]
+  ) => void
 ): () => void {
   let active = true;
 
@@ -212,12 +218,78 @@ export function subscribeToMLMReferrals(
       const data = await apiRequest<{
         members: MLMDownlineMember[];
         unclaimedBonusUSD: number;
+        claimHistory?: MLMClaimRecord[];
       }>('/api/mlm-referrals', { user });
       if (active) {
-        onUpdate(data.members, data.unclaimedBonusUSD);
+        onUpdate(data.members || [], data.unclaimedBonusUSD || 0, data.claimHistory || []);
       }
     } catch (error) {
       console.error('MLM referrals sync failed:', error);
+    }
+  };
+
+  void pull();
+  const intervalId = window.setInterval(() => void pull(), 25_000);
+  const onRefresh = () => void pull();
+  window.addEventListener(REFRESH_EVENT, onRefresh);
+
+  return () => {
+    active = false;
+    window.clearInterval(intervalId);
+    window.removeEventListener(REFRESH_EVENT, onRefresh);
+  };
+}
+
+export function subscribeToPublicPresaleStats(
+  walletAddress: string,
+  onUpdate: (stats: PublicPresaleStats) => void
+): () => void {
+  let active = true;
+
+  const pull = async () => {
+    try {
+      const qs = walletAddress ? `?wallet=${encodeURIComponent(walletAddress)}` : '';
+      const data = await apiRequest<{ stats: PublicPresaleStats }>(`/api/public/stats${qs}`, {
+        requireAuth: false,
+      });
+      if (active && data.stats) {
+        onUpdate(data.stats);
+      }
+    } catch (error) {
+      console.error('Public stats sync failed:', error);
+    }
+  };
+
+  void pull();
+  const intervalId = window.setInterval(() => void pull(), 20_000);
+  const onRefresh = () => void pull();
+  window.addEventListener(REFRESH_EVENT, onRefresh);
+
+  return () => {
+    active = false;
+    window.clearInterval(intervalId);
+    window.removeEventListener(REFRESH_EVENT, onRefresh);
+  };
+}
+
+export function subscribeToDirectSales(
+  user: User,
+  walletAddress: string,
+  onUpdate: (sales: DirectBuyerSaleRecord[]) => void
+): () => void {
+  let active = true;
+
+  const pull = async () => {
+    try {
+      const qs = walletAddress ? `?wallet=${encodeURIComponent(walletAddress)}` : '';
+      const data = await apiRequest<{ sales: DirectBuyerSaleRecord[] }>(`/api/direct-sales${qs}`, {
+        user,
+      });
+      if (active) {
+        onUpdate(data.sales || []);
+      }
+    } catch (error) {
+      console.error('Direct sales sync failed:', error);
     }
   };
 

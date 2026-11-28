@@ -1,17 +1,23 @@
 import React, { useState } from 'react';
+import type { PublicPurchaseItem } from '../types/presale';
 
 interface ScreenInsightsProps {
   onOpenBuy: () => void;
   onOpenPlan: () => void;
+  recentPurchases?: PublicPurchaseItem[];
 }
 
-export const ScreenInsights: React.FC<ScreenInsightsProps> = ({ onOpenBuy, onOpenPlan }) => {
+export const ScreenInsights: React.FC<ScreenInsightsProps> = ({
+  onOpenBuy,
+  onOpenPlan,
+  recentPurchases = [],
+}) => {
   const [openFaq, setOpenFaq] = useState<number | null>(null);
 
   const faqs = [
     {
       q: 'How do I buy uBTC?',
-      a: 'Connect your Web3 wallet (MetaMask, Trust Wallet, Phantom, Coinbase), enter the amount of ETH, USDT or USDC, and confirm the transaction. Your uBTC allocation is cryptographically reserved to your address.',
+      a: 'Connect your Web3 wallet (MetaMask, Trust Wallet, Binance, OKX, Coinbase, SafePal, Bitget, Rabby, Phantom), enter the amount of USDT, zUSD, BNB or ETH, and confirm the transaction. Your uBTC allocation is cryptographically reserved to your address.',
     },
     {
       q: 'When can I claim my uBTC tokens?',
@@ -19,11 +25,11 @@ export const ScreenInsights: React.FC<ScreenInsightsProps> = ({ onOpenBuy, onOpe
     },
     {
       q: 'Which currencies are accepted?',
-      a: 'ETH, USDT, USDC and BNB on Ethereum and BSC networks.',
+      a: 'USDT (BEP-20), zUSD (1:1 Vault), BNB, and ETH on BNB Smart Chain.',
     },
     {
       q: 'Has the smart contract been audited?',
-      a: 'Yes, uBTC smart contracts are audited by top tier security firms, featuring locked team tokens and multi-sig treasury governance.',
+      a: 'Yes, uBTC smart contracts enforce exact-approval transfers, 4-phase FIFO settlement, and transparent multi-wallet governance.',
     },
   ];
 
@@ -143,7 +149,7 @@ export const ScreenInsights: React.FC<ScreenInsightsProps> = ({ onOpenBuy, onOpe
         </div>
       </div>
 
-      {/* Recent Purchases */}
+      {/* Recent Purchases (Live PostgreSQL Ledger) */}
       <div>
         <div className="flex justify-between items-baseline mb-2">
           <h3 className="text-base font-bold text-white font-display">Recent Purchases</h3>
@@ -151,47 +157,36 @@ export const ScreenInsights: React.FC<ScreenInsightsProps> = ({ onOpenBuy, onOpe
         </div>
 
         <div className="card bg-[#0f2536] border border-[#1d3a4c] rounded-2xl px-4 py-2">
-          <div className="tx flex items-center gap-3 py-2.5 border-b border-[#1d3a4c]">
-            <span className="ai w-9 h-9 rounded-xl grid place-items-center font-bold text-xs bg-[#3ddbd0]/20 text-[#3ddbd0]">
-              1
-            </span>
-            <div className="flex-1 min-w-0">
-              <b className="block text-sm text-white font-semibold">Phase 1 purchase</b>
-              <small className="text-xs text-[#8fb0b8] font-mono">0x7a3…9f2c</small>
+          {recentPurchases.length === 0 ? (
+            <div className="py-6 text-center text-xs text-[#8fb0b8]">
+              Abhi tak koi verified purchase record nahi hai. Pehli buy karne par live ledger yahan update hoga.
             </div>
-            <div className="text-right">
-              <span className="text-[#34e0a1] font-bold text-sm block font-mono">+6,000 uBTC</span>
-              <small className="text-xs text-[#8fb0b8] block">$3,000</small>
-            </div>
-          </div>
-
-          <div className="tx flex items-center gap-3 py-2.5 border-b border-[#1d3a4c]">
-            <span className="ai w-9 h-9 rounded-xl grid place-items-center font-bold text-xs bg-[#35d68a]/20 text-[#35d68a]">
-              1
-            </span>
-            <div className="flex-1 min-w-0">
-              <b className="block text-sm text-white font-semibold">Phase 1 purchase</b>
-              <small className="text-xs text-[#8fb0b8] font-mono">0x91b…2d07</small>
-            </div>
-            <div className="text-right">
-              <span className="text-[#34e0a1] font-bold text-sm block font-mono">+1,000 uBTC</span>
-              <small className="text-xs text-[#8fb0b8] block">$500</small>
-            </div>
-          </div>
-
-          <div className="tx flex items-center gap-3 py-2.5">
-            <span className="ai w-9 h-9 rounded-xl grid place-items-center font-bold text-xs bg-[#3fc1ff]/20 text-[#3fc1ff]">
-              1
-            </span>
-            <div className="flex-1 min-w-0">
-              <b className="block text-sm text-white font-semibold">Phase 1 purchase</b>
-              <small className="text-xs text-[#8fb0b8] font-mono">0x4ce…a81e</small>
-            </div>
-            <div className="text-right">
-              <span className="text-[#34e0a1] font-bold text-sm block font-mono">+250 uBTC</span>
-              <small className="text-xs text-[#8fb0b8] block">$125</small>
-            </div>
-          </div>
+          ) : (
+            recentPurchases.map((tx, idx) => (
+              <div
+                key={tx.id}
+                className={`tx flex items-center gap-3 py-2.5 ${
+                  idx < recentPurchases.length - 1 ? 'border-b border-[#1d3a4c]' : ''
+                }`}
+              >
+                <span className="ai w-9 h-9 rounded-xl grid place-items-center font-bold text-xs bg-[#3ddbd0]/20 text-[#3ddbd0]">
+                  {tx.phaseId + 1}
+                </span>
+                <div className="flex-1 min-w-0">
+                  <b className="block text-sm text-white font-semibold">{tx.phaseName} purchase</b>
+                  <small className="text-xs text-[#8fb0b8] font-mono">{tx.walletMasked}</small>
+                </div>
+                <div className="text-right">
+                  <span className="text-[#34e0a1] font-bold text-sm block font-mono">
+                    +{tx.tokensUBTC.toLocaleString('en-US')} uBTC
+                  </span>
+                  <small className="text-xs text-[#8fb0b8] block">
+                    ${tx.amountUSD.toLocaleString('en-US', { maximumFractionDigits: 2 })} ({tx.currency})
+                  </small>
+                </div>
+              </div>
+            ))
+          )}
         </div>
       </div>
 
