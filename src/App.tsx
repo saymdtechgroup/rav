@@ -87,24 +87,6 @@ export default function App() {
   const [currentScreen, setCurrentScreen] = useState<ScreenId>('goal');
   const [selectedGoal, setSelectedGoal] = useState<number>(0);
 
-  // Width preset state for desktop/tablet: 'compact' (480px) | 'wide' (860px) | 'max' (1060px)
-  const [containerWidth, setContainerWidth] = useState<'compact' | 'wide' | 'max'>('wide');
-
-  // Desktop View Mode: 'showcase' (side-by-side) | 'phone' (single focused view) | 'full' (expanded web tabs)
-  const [viewMode, setViewMode] = useState<'showcase' | 'phone' | 'full'>('phone');
-
-  const getContainerMaxWidth = () => {
-    switch (containerWidth) {
-      case 'compact':
-        return 'max-w-[480px]';
-      case 'max':
-        return 'max-w-[1060px]';
-      case 'wide':
-      default:
-        return 'max-w-[860px]';
-    }
-  };
-
   // Presale progression & global contract config (synced via backend ledger)
   const [curPhase, setCurPhase] = useState<number>(0);
   const [globalConfig, setGlobalConfig] = useState<PresaleGlobalConfig>({
@@ -1268,74 +1250,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* Width & View Mode Switcher (Visible on desktop/tablet) */}
-        <div className="hidden md:flex items-center gap-2">
-          {/* Width Presets */}
-          <div className="flex items-center gap-1 bg-[#0f2536] p-1 rounded-xl border border-[#1d3a4c]">
-            <span className="text-[11px] text-[#8fb0b8] pl-2 pr-1 font-medium select-none">Width:</span>
-            <button
-              type="button"
-              onClick={() => {
-                setViewMode('phone');
-                setContainerWidth('compact');
-              }}
-              title="Compact Phone (480px)"
-              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                viewMode === 'phone' && containerWidth === 'compact'
-                  ? 'bg-[#0b7f86] text-white shadow'
-                  : 'text-[#8fb0b8] hover:text-white'
-              }`}
-            >
-              📱 480px
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setViewMode('phone');
-                setContainerWidth('wide');
-              }}
-              title="Wide View (860px) - Recommended"
-              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                viewMode === 'phone' && containerWidth === 'wide'
-                  ? 'bg-[#0b7f86] text-white shadow'
-                  : 'text-[#8fb0b8] hover:text-white'
-              }`}
-            >
-              💻 860px (Wide)
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setViewMode('phone');
-                setContainerWidth('max');
-              }}
-              title="Max Expansive (1060px)"
-              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                viewMode === 'phone' && containerWidth === 'max'
-                  ? 'bg-[#0b7f86] text-white shadow'
-                  : 'text-[#8fb0b8] hover:text-white'
-              }`}
-            >
-              🖥️ 1060px (Max)
-            </button>
-          </div>
-
-          {/* Dual Showcase Mode Button */}
-          <div className="bg-[#0f2536] p-1 rounded-xl border border-[#1d3a4c]">
-            <button
-              type="button"
-              onClick={() => setViewMode(viewMode === 'showcase' ? 'phone' : 'showcase')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                viewMode === 'showcase'
-                  ? 'bg-[#0b7f86] text-white shadow'
-                  : 'text-[#8fb0b8] hover:text-white'
-              }`}
-            >
-              🖼️ Showcase
-            </button>
-          </div>
-        </div>
-
         {/* Quick Actions Header */}
         <div className="flex items-center gap-2">
           <button
@@ -1357,142 +1271,20 @@ export default function App() {
 
       {/* Main App Container */}
       <main className="relative z-10 flex-1 flex flex-col items-center justify-start p-2 sm:p-4 md:p-6 w-full">
-        {/* MODE 1: PRIMARY APPLICATION VIEW (Configurable Width) */}
-        {viewMode === 'phone' && (
-          <div className={`w-full ${getContainerMaxWidth()} mx-auto transition-all duration-300`}>
-            <div className="screen on flex flex-col bg-[#0b1f31]/90 backdrop-blur-md rounded-[28px] sm:rounded-[36px] border border-[#1d3a4c] overflow-hidden shadow-[0_30px_90px_-30px_rgba(11,127,134,0.65)] min-h-[780px] max-h-[920px] h-[calc(100vh-130px)]">
-              {/* Clean top spacing */}
-              <div className="pt-2 sm:pt-3" />
+        <div className="w-full max-w-[860px] mx-auto transition-all duration-300">
+          <div className="screen on flex flex-col bg-[#0b1f31]/90 backdrop-blur-md rounded-[28px] sm:rounded-[36px] border border-[#1d3a4c] overflow-hidden shadow-[0_30px_90px_-30px_rgba(11,127,134,0.65)] min-h-[780px] max-h-[920px] h-[calc(100vh-130px)]">
+            {/* Clean top spacing */}
+            <div className="pt-2 sm:pt-3" />
 
-              {/* Screen Body */}
-              <div className="flex-1 flex flex-col overflow-hidden">
-                {renderScreenContent(currentScreen)}
-              </div>
-
-              {/* Bottom Nav */}
-              <Navigation currentScreen={currentScreen} onNavigate={navigateTo} />
-            </div>
-          </div>
-        )}
-
-        {/* MODE 2: SHOWCASE GRID (Reference design with side-by-side devices) */}
-        {viewMode === 'showcase' && (
-          <div className="w-full max-w-6xl mx-auto">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 justify-center">
-              {/* Device 1: Goal */}
-              <div className="screen flex flex-col bg-[#0b1f31]/90 backdrop-blur-md rounded-[34px] border border-[#1d3a4c] overflow-hidden shadow-[0_30px_70px_-30px_rgba(11,127,134,0.55)] h-[760px]">
-                <div className="sb flex justify-center items-center px-5 pt-3.5 pb-1 text-xs font-semibold text-[#8fb0b8]">
-                  <span className="text-[#3ddbd0] font-mono text-[11px]">1 · GOAL</span>
-                </div>
-                <div className="flex-1 flex flex-col overflow-hidden">
-                  {renderScreenContent('goal')}
-                </div>
-                <Navigation currentScreen="goal" onNavigate={navigateTo} />
-              </div>
-
-              {/* Device 2: Home */}
-              <div className="screen flex flex-col bg-[#0b1f31]/90 backdrop-blur-md rounded-[34px] border border-[#1d3a4c] overflow-hidden shadow-[0_30px_70px_-30px_rgba(11,127,134,0.55)] h-[760px]">
-                <div className="sb flex justify-center items-center px-5 pt-3.5 pb-1 text-xs font-semibold text-[#8fb0b8]">
-                  <span className="text-[#3ddbd0] font-mono text-[11px]">2 · HOME</span>
-                </div>
-                <div className="flex-1 flex flex-col overflow-hidden">
-                  {renderScreenContent('home')}
-                </div>
-                <Navigation currentScreen="home" onNavigate={navigateTo} />
-              </div>
-
-              {/* Device 3: Global FIFO Queue */}
-              <div className="screen flex flex-col bg-[#0b1f31]/90 backdrop-blur-md rounded-[34px] border border-[#1d3a4c] overflow-hidden shadow-[0_30px_70px_-30px_rgba(11,127,134,0.55)] h-[760px]">
-                <div className="sb flex justify-center items-center px-5 pt-3.5 pb-1 text-xs font-semibold text-[#8fb0b8]">
-                  <span className="text-[#3ddbd0] font-mono text-[11px]">3 · FIFO</span>
-                </div>
-                <div className="flex-1 flex flex-col overflow-hidden">
-                  {renderScreenContent('fifo')}
-                </div>
-                <Navigation currentScreen="fifo" onNavigate={navigateTo} />
-              </div>
-
-              {/* Device 4: MLM Team */}
-              <div className="screen flex flex-col bg-[#0b1f31]/90 backdrop-blur-md rounded-[34px] border border-[#1d3a4c] overflow-hidden shadow-[0_30px_70px_-30px_rgba(11,127,134,0.55)] h-[760px]">
-                <div className="sb flex justify-center items-center px-5 pt-3.5 pb-1 text-xs font-semibold text-[#8fb0b8]">
-                  <span className="text-[#3ddbd0] font-mono text-[11px]">4 · TEAM</span>
-                </div>
-                <div className="flex-1 flex flex-col overflow-hidden">
-                  {renderScreenContent('mlm')}
-                </div>
-                <Navigation currentScreen="mlm" onNavigate={navigateTo} />
-              </div>
-
-              {/* Device 5: Rank Rewards */}
-              <div className="screen flex flex-col bg-[#0b1f31]/90 backdrop-blur-md rounded-[34px] border border-[#1d3a4c] overflow-hidden shadow-[0_30px_70px_-30px_rgba(11,127,134,0.55)] h-[760px]">
-                <div className="sb flex justify-center items-center px-5 pt-3.5 pb-1 text-xs font-semibold text-[#8fb0b8]">
-                  <span className="text-[#3ddbd0] font-mono text-[11px]">5 · REWARDS</span>
-                </div>
-                <div className="flex-1 flex flex-col overflow-hidden">
-                  {renderScreenContent('rewards')}
-                </div>
-                <Navigation currentScreen="rewards" onNavigate={navigateTo} />
-              </div>
-
-              {/* Device 6: Insights */}
-              <div className="screen flex flex-col bg-[#0b1f31]/90 backdrop-blur-md rounded-[34px] border border-[#1d3a4c] overflow-hidden shadow-[0_30px_70px_-30px_rgba(11,127,134,0.55)] h-[760px]">
-                <div className="sb flex justify-center items-center px-5 pt-3.5 pb-1 text-xs font-semibold text-[#8fb0b8]">
-                  <span className="text-[#3ddbd0] font-mono text-[11px]">6 · INSIGHTS</span>
-                </div>
-                <div className="flex-1 flex flex-col overflow-hidden">
-                  {renderScreenContent('insights')}
-                </div>
-                <Navigation currentScreen="insights" onNavigate={navigateTo} />
-              </div>
-
-              {/* Device 7: Profile */}
-              <div className="screen flex flex-col bg-[#0b1f31]/90 backdrop-blur-md rounded-[34px] border border-[#1d3a4c] overflow-hidden shadow-[0_30px_70px_-30px_rgba(11,127,134,0.55)] h-[760px]">
-                <div className="sb flex justify-center items-center px-5 pt-3.5 pb-1 text-xs font-semibold text-[#8fb0b8]">
-                  <span className="text-[#3ddbd0] font-mono text-[11px]">7 · PROFILE</span>
-                </div>
-                <div className="flex-1 flex flex-col overflow-hidden">
-                  {renderScreenContent('profile')}
-                </div>
-                <Navigation currentScreen="profile" onNavigate={navigateTo} />
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* MODE 3: WIDE LAYOUT (Expansive responsive dApp container) */}
-        {viewMode === 'full' && (
-          <div className="w-full max-w-5xl mx-auto bg-[#0b1f31]/90 backdrop-blur-md rounded-3xl border border-[#1d3a4c] overflow-hidden shadow-2xl p-4 sm:p-6 mb-8">
-            {/* Top Navigation Tabs */}
-            <div className="flex border-b border-[#1d3a4c] pb-3 mb-4 gap-2 overflow-x-auto">
-              {[
-                { id: 'goal', label: '1. Goal Selection' },
-                { id: 'home', label: '2. Presale Dashboard' },
-                { id: 'fifo', label: '3. FIFO' },
-                { id: 'mlm', label: '4. Team' },
-                { id: 'rewards', label: '5. Rewards' },
-                { id: 'insights', label: '6. Insights' },
-                { id: 'profile', label: '7. Profile' },
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => navigateTo(tab.id as ScreenId)}
-                  className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                    currentScreen === tab.id
-                      ? 'bg-[#0b7f86] text-white shadow'
-                      : 'text-[#8fb0b8] hover:text-white hover:bg-[#0f2536]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="w-full">
+            {/* Screen Body */}
+            <div className="flex-1 flex flex-col overflow-hidden">
               {renderScreenContent(currentScreen)}
             </div>
+
+            {/* Bottom Nav */}
+            <Navigation currentScreen={currentScreen} onNavigate={navigateTo} />
           </div>
-        )}
+        </div>
       </main>
 
       {/* Floating Quick Action Drawer trigger on small screens if needed */}

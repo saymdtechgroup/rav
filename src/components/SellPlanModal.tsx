@@ -172,7 +172,7 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
   const handleSave = () => {
     if (isLocked) {
       setStatusMsg({
-        text: '🔒 Aapka Sell Plan pehle hi lock ho chuka hai. Dobara edit nahi ho sakta.',
+        text: '🔒 Your Sell Plan is already locked and cannot be edited again.',
         isError: true,
       });
       return;
@@ -180,7 +180,7 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
 
     if (isLiveAboveMax) {
       setStatusMsg({
-        text: `Live Sale Limit: Maximum 10% (${maxLiveAllowed.toLocaleString('en-US')} uBTC) hi Live phase me sale kar sakte hain.`,
+        text: `Live Sale Limit: You can allocate a maximum of 10% (${maxLiveAllowed.toLocaleString('en-US')} uBTC) for the Live phase.`,
         isError: true,
       });
       return;
@@ -196,7 +196,7 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
 
     if (!confirmFinalLock) {
       setStatusMsg({
-        text: 'Pehle neeche check box par tick karein ki ye allocation final hai (dobara edit nahi hogi).',
+        text: 'Please check the confirmation box below to confirm this allocation is final and cannot be edited.',
         isError: true,
       });
       return;
@@ -219,7 +219,7 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
 
     onSavePlan(updated);
     setStatusMsg({
-      text: '🔒 Sell Plan permanently lock aur save ho gaya! Ab ye kisi phase ke liye edit nahi hoga.',
+      text: '🔒 Sell Plan permanently locked and saved! Allocations can no longer be edited across any phase.',
       isError: false,
     });
     setTimeout(() => {
@@ -289,7 +289,7 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
           <div className="bg-[#ffd700]/10 border border-[#ffd700]/40 rounded-2xl p-3 mb-3 text-xs text-[#ffd700]">
             <b className="block text-sm mb-0.5">🔒 Sell Plan Permanently Locked (Read-Only)</b>
             <p className="text-[#e6f4f5]/90 leading-snug">
-              Aapne ek baar decide karke confirm kar diya hai ki kis phase me kitne tokens sale karne hain. Ab ye allocation dobara edit nahi ho sakti.
+              You have already confirmed how many tokens to sell in each phase. This allocation is permanently locked and cannot be edited again.
             </p>
             {plan.planLockedAt && (
               <span className="block text-[10px] font-mono text-[#ffd700]/80 mt-1">
@@ -299,8 +299,8 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
           </div>
         ) : (
           <div className="bg-[#ffb347]/10 border border-[#ffb347]/35 rounded-2xl p-2.5 mb-3 text-[11px] text-[#ffb347] leading-snug">
-            <b>⚠️ One-Time Decision:</b> Soch-samajh kar phase split set karein. Ek baar{' '}
-            <b className="text-white">Confirm & Lock</b> karne ke baad aap dobara kisi phase ke tokens edit nahi kar payenge.
+            <b>⚠️ One-Time Decision:</b> Review your phase split carefully. Once you click{' '}
+            <b className="text-white">Confirm &amp; Lock</b>, you will no longer be able to edit token allocations for any phase.
           </div>
         )}
 
@@ -443,13 +443,13 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
           {isLiveAboveMax ? (
             <p className="text-[11px] text-[#ff5f6d] font-semibold mt-2 flex items-center gap-1">
               <span>⚠️</span>
-              Live phase me maximum 10% ({maxLiveAllowed.toLocaleString('en-US')} uBTC) hi sale kar sakte hain!
+              Maximum 10% ({maxLiveAllowed.toLocaleString('en-US')} uBTC) can be sold in the Live phase!
             </p>
           ) : (
             <p className="text-[11px] text-[#34e0a1] mt-2 flex items-center gap-1">
               <span>✓</span>
               Within Max 10% limit ({livePct.toFixed(0)}% live). Remaining{' '}
-              {Math.max(0, nHeld - nLive).toLocaleString('en-US')} uBTC future phases me FIFO queue hoga.
+              {Math.max(0, nHeld - nLive).toLocaleString('en-US')} uBTC will be queued in FIFO for future phases.
             </p>
           )}
         </div>
@@ -723,12 +723,12 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
           role="status"
         >
           {isLiveAboveMax
-            ? `⚠️ Cannot save: Live phase me maximum 10% (${maxLiveAllowed.toLocaleString('en-US')} uBTC) hi sale kar sakte hain.`
+            ? `⚠️ Cannot save: Maximum 10% (${maxLiveAllowed.toLocaleString('en-US')} uBTC) can be sold in the Live phase.`
             : remaining < 0
             ? `Warning: You allocated ${(-remaining).toLocaleString('en-US')} more tokens than you hold.`
             : remaining > 0
-            ? `${remaining.toLocaleString('en-US')} uBTC unassigned + ${nList.toLocaleString('en-US')} uBTC Listing tokens aapke Web3/Trust Wallet me rahenge (sirf Phases 1–4 Escrow me jayenge).`
-            : `Phases 1–4 tokens Router Escrow me lock honge; ${nList.toLocaleString('en-US')} uBTC Listing tokens aapke Web3/Trust Wallet me safe rahenge.`}
+            ? `${remaining.toLocaleString('en-US')} uBTC unassigned + ${nList.toLocaleString('en-US')} uBTC Listing tokens stay in your Web3 Wallet (only Phases 1–4 enter Router Escrow).`
+            : `Phases 1–4 tokens lock in Router Escrow; ${nList.toLocaleString('en-US')} uBTC Listing tokens stay safely in your Web3 Wallet.`}
         </p>
 
         {/* One-Time Lock Confirmation Checkbox (Shown only before locking) */}
@@ -741,7 +741,7 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
               className="mt-0.5 accent-[#34e0a1] cursor-pointer"
             />
             <span className="leading-snug">
-              Main confirm karta hoon ki ye phase allocation <b className="text-[#ffd700]">final hai</b> — ek baar lock hone ke baad dobara edit nahi hoga.
+              I confirm that this phase allocation is <b className="text-[#ffd700]">final</b> — once locked, it cannot be edited again.
             </span>
           </label>
         )}

@@ -53,15 +53,15 @@ export const SwapVaultModal: React.FC<SwapVaultModalProps> = ({
       return;
     }
     if (parsedAmount <= 0) {
-      setStatusMsg({ text: '0 se zyada valid amount enter karein.', isError: true });
+      setStatusMsg({ text: 'Please enter a valid amount greater than 0.', isError: true });
       return;
     }
     if (parsedAmount > maxSourceBalance) {
       setStatusMsg({
         text:
           direction === 'usdt_to_zusd'
-            ? `USDT balance kam hai (${usdtBalance.toLocaleString('en-US')} USDT).`
-            : `zUSD balance kam hai (${zusdBalance.toLocaleString('en-US')} zUSD).`,
+            ? `Insufficient USDT balance (${usdtBalance.toLocaleString('en-US')} USDT).`
+            : `Insufficient zUSD balance (${zusdBalance.toLocaleString('en-US')} zUSD).`,
         isError: true,
       });
       return;
@@ -71,8 +71,8 @@ export const SwapVaultModal: React.FC<SwapVaultModalProps> = ({
     setStatusMsg({
       text:
         direction === 'usdt_to_zusd'
-          ? `✓ ${parsedAmount.toLocaleString('en-US')} USDT reserve me lock hua aur ${parsedAmount.toLocaleString('en-US')} zUSD aapke wallet me mint ho gaya!`
-          : `✓ ${parsedAmount.toLocaleString('en-US')} zUSD burn hua aur ${parsedAmount.toLocaleString('en-US')} USDT aapke wallet me wapas aa gaya!`,
+          ? `✓ ${parsedAmount.toLocaleString('en-US')} USDT locked in reserve and ${parsedAmount.toLocaleString('en-US')} zUSD minted to your wallet!`
+          : `✓ ${parsedAmount.toLocaleString('en-US')} zUSD burned and ${parsedAmount.toLocaleString('en-US')} USDT returned to your wallet!`,
       isError: false,
     });
   };
@@ -95,17 +95,17 @@ export const SwapVaultModal: React.FC<SwapVaultModalProps> = ({
             },
           } as unknown as Record<string, unknown>,
         });
-        setStatusMsg({ text: `✓ ${token.symbol} aapke wallet me add ho gaya!`, isError: false });
+        setStatusMsg({ text: `✓ ${token.symbol} added to your wallet!`, isError: false });
       } catch {
         setStatusMsg({
-          text: `${token.symbol} info copy karke Wallet > Add Custom Token (${TOKEN_CONFIG.networkName}) me paste karein.`,
+          text: `Copy the ${token.symbol} details and paste them under Wallet > Add Custom Token (${TOKEN_CONFIG.networkName}).`,
           isError: false,
         });
       }
     } else {
       navigator.clipboard?.writeText(token.contractAddress);
       setStatusMsg({
-        text: `${token.symbol} contract address copy ho gaya! Wallet > Add Custom Token (${TOKEN_CONFIG.networkName}) me paste karein.`,
+        text: `${token.symbol} contract address copied! Paste it under Wallet > Add Custom Token (${TOKEN_CONFIG.networkName}).`,
         isError: false,
       });
     }
@@ -299,10 +299,10 @@ export const SwapVaultModal: React.FC<SwapVaultModalProps> = ({
 
             {/* 1-Click Mechanism Note */}
             <div className="bg-[#0f2536]/60 border border-[#1d3a4c] rounded-xl p-3 text-xs text-[#8fb0b8] leading-relaxed">
-              <b className="text-white block mb-0.5">Ye Kaise Kaam Karta Hai:</b>
+              <b className="text-white block mb-0.5">How It Works:</b>
               {direction === 'usdt_to_zusd'
-                ? 'zUSDVault smart contract aapke exact USDT ko 1:1 reserve me lock karta hai aur turant zUSD mint karke Trust Wallet me bhejta hai. Is zUSD se aap Phase 1/2/3 uBTC buy kar sakte hain.'
-                : 'Aapka zUSD burn hota hai aur Reserve Vault se barabar USDT turant aapke Trust Wallet me transfer ho jaata hai.'}
+                ? 'The zUSDVault smart contract locks your exact USDT 1:1 in reserve and instantly mints zUSD to your wallet. You can use zUSD to buy uBTC during Phase 1, 2, or 3.'
+                : 'Your zUSD is burned and an equal amount of USDT is transferred immediately from the Reserve Vault back to your wallet.'}
             </div>
 
             {/* Primary Action */}
@@ -340,8 +340,8 @@ export const SwapVaultModal: React.FC<SwapVaultModalProps> = ({
                 <span className="font-mono text-[#34e0a1] font-semibold">{TOKEN_CONFIG.networkName}</span>
               </div>
               <p>
-                Purchase complete hote hi <b className="text-white">uBTCPresaleRouter</b> contract seedhe buyer ke{' '}
-                <b className="text-white">Trust Wallet</b> address par tokens transfer karta hai (~$0.05 gas fee).
+                Upon purchase completion, the <b className="text-white">uBTCPresaleRouter</b> contract transfers tokens directly to the buyer&apos;s{' '}
+                <b className="text-white">Web3 Wallet</b> address (~$0.05 gas fee).
               </p>
             </div>
 
@@ -385,10 +385,10 @@ export const SwapVaultModal: React.FC<SwapVaultModalProps> = ({
             })}
 
             <div className="bg-[#0f2536] border border-[#1d3a4c] rounded-2xl p-3.5 text-xs text-[#8fb0b8] space-y-1.5">
-              <b className="text-white block">Trust Wallet me Manual Add karne ke 3 Steps:</b>
-              <p>1. Trust Wallet open karein → upar right corner me <b className="text-white">+ (Manage Crypto)</b> dabayein.</p>
-              <p>2. Network <b className="text-white">BNB Smart Chain</b> chunein aur upar wala Contract Address paste karein.</p>
-              <p>3. Name/Symbol/Decimals (<b className="text-white">18</b>) auto-fill ho jayega → <b className="text-[#34e0a1]">Import</b> dabayein.</p>
+              <b className="text-white block">3 Steps to Manually Add Tokens in Your Wallet:</b>
+              <p>1. Open your wallet app (e.g., Trust Wallet or MetaMask) → tap <b className="text-white">+ (Manage Crypto / Import Token)</b>.</p>
+              <p>2. Select network <b className="text-white">BNB Smart Chain</b> and paste the Contract Address above.</p>
+              <p>3. Name/Symbol/Decimals (<b className="text-white">18</b>) will auto-fill → tap <b className="text-[#34e0a1]">Import</b>.</p>
             </div>
           </div>
         )}

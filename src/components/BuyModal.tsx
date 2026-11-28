@@ -211,7 +211,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
       }
     } else {
       setStatusMsg({
-        text: 'Pehle apna Web3 wallet connect karein (MetaMask, Trust Wallet, OKX, Binance etc.).',
+        text: 'Please connect your Web3 wallet first (MetaMask, Trust Wallet, OKX, Binance, etc.).',
         isError: true,
       });
     }
@@ -236,7 +236,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
 
     if (minBuyAllowedUSD > 0 && payInUSD < minBuyAllowedUSD) {
       setStatusMsg({
-        text: `Admin minimum entry amount $${minBuyAllowedUSD.toLocaleString('en-US')} USD hai (aapka order: $${payInUSD.toFixed(2)}).`,
+        text: `Minimum entry amount is $${minBuyAllowedUSD.toLocaleString('en-US')} USD (your order: $${payInUSD.toFixed(2)}).`,
         isError: true,
       });
       return;
@@ -268,7 +268,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
 
       const bonusNote =
         eliteBonusTokens > 0
-          ? ` +${eliteBonusTokens.toLocaleString('en-US')} uBTC Elite (+3%) Bonus Listing par unlock honge!`
+          ? ` +${eliteBonusTokens.toLocaleString('en-US')} uBTC Elite (+3%) Bonus unlocks at Listing!`
           : '';
       const successText =
         useDirectSellerLink && isPresalePhase
@@ -532,8 +532,8 @@ export const BuyModal: React.FC<BuyModalProps> = ({
           <div className="text-[10px] text-[#8fb0b8] leading-snug bg-[#081826]/70 px-2.5 py-1.5 rounded-lg border border-[#1d3a4c]/60">
             🛡️ <b className="text-white">Anti-Double-Payout Protection:</b>{' '}
             {useDirectSellerLink && isPresalePhase
-              ? `Direct Seller sale par 8% L1 referral bonus sirf Company ke $${companyProceedsUSD.toFixed(2)} share par lagega ($${referralCommissionUSD.toFixed(2)}), Seller ke $${sellerPayoutUSD.toFixed(2)} par nahi.`
-              : `Full $${payInUSD.toFixed(2)} Company sale par 8% ($${referralCommissionUSD.toFixed(2)}) referral milega.`}
+              ? `On Direct Seller orders, the 8% L1 referral bonus applies only to the Company's $${companyProceedsUSD.toFixed(2)} share ($${referralCommissionUSD.toFixed(2)}), not the Seller's $${sellerPayoutUSD.toFixed(2)} payout.`
+              : `Full $${payInUSD.toFixed(2)} Company purchase earns 8% ($${referralCommissionUSD.toFixed(2)}) referral commission.`}
           </div>
         </div>
 
@@ -578,9 +578,9 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                   </div>
                   <div className="text-[#8fb0b8] text-[10px] leading-tight">
                     {isConnectedSeller && sellerQueuedAvailable === 0
-                      ? `Seller ke ${currentPhaseData.name} queue me 0 tokens bache hain — 100% Company Treasury fulfill karegi:`
+                      ? `0 tokens remaining in Seller's ${currentPhaseData.name} queue — 100% will be fulfilled by Company Treasury:`
                       : isConnectedSeller && sellerQueuedAvailable < desiredHalfTokens
-                      ? `50% split = ${desiredHalfTokens.toLocaleString('en-US')} uBTC, par Seller ne sirf ${sellerQueuedAvailable.toLocaleString('en-US')} uBTC sale par lagaye hain. Baki ${companyTokensFulfilled.toLocaleString('en-US')} uBTC Company degi:`
+                      ? `50% split = ${desiredHalfTokens.toLocaleString('en-US')} uBTC, but the Seller only has ${sellerQueuedAvailable.toLocaleString('en-US')} uBTC queued for sale. Remaining ${companyTokensFulfilled.toLocaleString('en-US')} uBTC fulfilled by Company:`
                       : `In ${currentPhaseData.name}, buyer order splits 50% Seller Queue / 50% Company Treasury:`}
                   </div>
                   <div className="grid grid-cols-2 gap-1.5 pt-1 text-center font-mono">

@@ -208,7 +208,7 @@ export const ScreenRewards: React.FC<ScreenRewardsProps> = ({
 
   const handleClaimSalary = async (tier: RankRewardTier, cycleMonth: number) => {
     if (!firebaseUser) {
-      showError('Salary claim karne ke liye pehle Wallet connect karein ya Sign-In karein.');
+      showError('Please connect your wallet or sign in first to claim your salary.');
       return;
     }
     setIsClaimingSalary(true);
@@ -221,7 +221,7 @@ export const ScreenRewards: React.FC<ScreenRewardsProps> = ({
         walletAddress,
       });
       showToast(
-        `🎉 ${claim.rankTitle} ($${claim.rewardValueUSD.toLocaleString()} USDT) PostgreSQL ledger me record ho gaya!`
+        `🎉 ${claim.rankTitle} ($${claim.rewardValueUSD.toLocaleString()} USDT) recorded in the PostgreSQL ledger!`
       );
     } catch (err) {
       showError(err instanceof Error ? err.message : 'Salary claim failed.');
@@ -232,7 +232,7 @@ export const ScreenRewards: React.FC<ScreenRewardsProps> = ({
 
   const handleClaimRoyalty = async () => {
     if (!firebaseUser) {
-      showError('Royalty claim karne ke liye Wallet connect karein ya Sign-In karein.');
+      showError('Please connect your wallet or sign in first to claim royalty rewards.');
       return;
     }
     setIsClaimingRoyalty(true);
@@ -242,7 +242,7 @@ export const ScreenRewards: React.FC<ScreenRewardsProps> = ({
         targetId: activeRank?.id || 'royalty',
         walletAddress,
       });
-      showToast(`💎 Global Royalty Pool se $${claim.rewardValueUSD.toFixed(2)} USDT claim record ho gaya!`);
+      showToast(`💎 $${claim.rewardValueUSD.toFixed(2)} USDT claim from the Global Royalty Pool recorded!`);
     } catch (err) {
       showError(err instanceof Error ? err.message : 'Royalty claim failed.');
     } finally {
@@ -252,7 +252,7 @@ export const ScreenRewards: React.FC<ScreenRewardsProps> = ({
 
   const handleClaimFastTrack = async (milestoneId: string) => {
     if (!firebaseUser) {
-      showError('Fast-Track bonus claim karne ke liye Wallet connect karein ya Sign-In karein.');
+      showError('Please connect your wallet or sign in first to claim your Fast-Track bonus.');
       return;
     }
     setClaimingSprintId(milestoneId);
@@ -262,7 +262,7 @@ export const ScreenRewards: React.FC<ScreenRewardsProps> = ({
         targetId: milestoneId,
         walletAddress,
       });
-      showToast(`⚡ ${claim.rankTitle} claim successful! Bonus tokens aapke locked balance me jud gaye.`);
+      showToast(`⚡ ${claim.rankTitle} claimed successfully! Bonus tokens have been added to your locked balance.`);
     } catch (err) {
       showError(err instanceof Error ? err.message : 'Fast-Track claim failed.');
     } finally {
@@ -296,7 +296,7 @@ export const ScreenRewards: React.FC<ScreenRewardsProps> = ({
               </span>
             </div>
             <p className="text-xs text-[#8fb0b8] mt-1 leading-snug">
-              Rank rewards continuous Monthly Salary system hai — 1st salary rank unlock par{adminSettings.instantFirstSalaryOnAchieve ? ' turant milti hai' : ''}, aur aage har mahine {maintenancePercent}% business maintain karna hota hai.
+              Rank rewards operate as a recurring Monthly Salary system — your 1st salary unlocks{adminSettings.instantFirstSalaryOnAchieve ? ' immediately upon rank achievement' : ''}, and requires maintaining {maintenancePercent}% monthly business volume thereafter.
             </p>
           </div>
 
@@ -532,8 +532,8 @@ export const ScreenRewards: React.FC<ScreenRewardsProps> = ({
                 </div>
                 <p className="text-[11px] text-[#8fb0b8] mt-0.5">
                   {enforceWeakerLeg
-                    ? `Power Leg (Leg A) max ${powerLegMaxPercent}% ($${powerLegMaxCapUSD.toLocaleString()}) count hoga; Weaker Legs (Leg B + Others) se min ${weakerLegMinPercent}% ($${weakerLegMinRequiredUSD.toLocaleString()}) zaroori hai.`
-                    : 'Weaker leg restriction disabled — total monthly volume count hota hai.'}
+                    ? `Power Leg (Leg A) counts up to a max of ${powerLegMaxPercent}% ($${powerLegMaxCapUSD.toLocaleString()}); Weaker Legs (Leg B + Others) must contribute at least ${weakerLegMinPercent}% ($${weakerLegMinRequiredUSD.toLocaleString()}).`
+                    : 'Weaker leg restriction is disabled — total monthly volume counts toward maintenance.'}
                 </p>
               </div>
             </div>
@@ -585,7 +585,7 @@ export const ScreenRewards: React.FC<ScreenRewardsProps> = ({
                 Global {adminSettings.globalPresaleRoyaltyPoolPercent}% Presale Royalty Pool
               </h3>
               <p className="text-[11px] text-[#8fb0b8] leading-tight mt-0.5">
-                Monthly leadership salary ke alawa presale turnover ka continuous profit share
+                Continuous profit share from presale turnover in addition to monthly leadership salary
               </p>
             </div>
           </div>
@@ -648,7 +648,7 @@ export const ScreenRewards: React.FC<ScreenRewardsProps> = ({
                 <span>Fast-Track Token Sprints (1.5M uBTC Bonus Pool)</span>
               </h3>
               <p className="text-[11px] text-[#8fb0b8] mt-0.5">
-                Sprints complete karne par extra uBTC bonus tokens milte hain jo Listing par unlock hote hain
+                Completing sprints awards extra uBTC bonus tokens that unlock at Exchange Listing
               </p>
             </div>
             <span className="text-[10px] font-semibold text-[#ffd700] font-mono shrink-0">
@@ -721,8 +721,8 @@ export const ScreenRewards: React.FC<ScreenRewardsProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-[#8fb0b8] mt-2 leading-relaxed">
-                Top <b>{celebrityClub.maxSlots} leaders</b> ko Global Presale Turnover ka{' '}
-                <b className="text-[#34e0a1]">{celebrityClub.turnoverPoolPercent}% Pool</b> equally share karne ko milta hai!
+                The top <b>{celebrityClub.maxSlots} leaders</b> equally share{' '}
+                <b className="text-[#34e0a1]">{celebrityClub.turnoverPoolPercent}% of the Global Presale Turnover Pool</b>!
               </p>
             </div>
 
@@ -925,7 +925,7 @@ export const ScreenRewards: React.FC<ScreenRewardsProps> = ({
 
         {userStatus.claimLogs.length === 0 ? (
           <div className="p-4 rounded-xl bg-[#081826] border border-[#1d3a4c] text-center text-xs text-[#8fb0b8]">
-            Abhi tak koi rank salary ya fast-track claim record nahi hai. Target poora hone par claim yahan PostgreSQL me save honge.
+            No rank salary or fast-track claims have been recorded yet. Completed milestone claims will be saved to PostgreSQL here.
           </div>
         ) : (
           <div className="space-y-2">

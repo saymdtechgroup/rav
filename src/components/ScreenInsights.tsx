@@ -159,7 +159,7 @@ export const ScreenInsights: React.FC<ScreenInsightsProps> = ({
         <div className="card bg-[#0f2536] border border-[#1d3a4c] rounded-2xl px-4 py-2">
           {recentPurchases.length === 0 ? (
             <div className="py-6 text-center text-xs text-[#8fb0b8]">
-              Abhi tak koi verified purchase record nahi hai. Pehli buy karne par live ledger yahan update hoga.
+              No verified purchases have been recorded yet. The live ledger will update here after the first purchase.
             </div>
           ) : (
             recentPurchases.map((tx, idx) => (

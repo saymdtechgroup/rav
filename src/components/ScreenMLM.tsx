@@ -207,7 +207,7 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
     }
     if (claimableBalance < 10) {
       setClaimSuccessMsg(
-        `⚠️ Minimum withdrawal $10.00 USDT hai (current balance: $${claimableBalance.toFixed(2)}).`
+        `⚠️ Minimum withdrawal is $10.00 USDT (current balance: $${claimableBalance.toFixed(2)}).`
       );
       setTimeout(() => setClaimSuccessMsg(null), 4000);
       return;
@@ -406,7 +406,7 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
         ) : (
           <div className="mt-4 pt-4 border-t border-[#1d3a4c]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <span className="text-xs text-[#8fb0b8]">
-              Apna personal Referral Link aur Team Dashboard unlock karne ke liye apna real Web3 wallet connect karein.
+              Connect your real Web3 wallet to unlock your personal Referral Link and Team Dashboard.
             </span>
             <button
               type="button"
@@ -449,8 +449,8 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
           <div className="flex items-center gap-2">
             <span className="text-sm">💡</span>
             <div className="text-[11px] text-[#8fb0b8]">
-              <b className="text-white">+10% Buyback Referral Royalty:</b> Jab aapke directs Phase 2 ya Phase 3 me apna token sell karte hain, 10% aapko aur 10% Community Salary Pool me jaata hai!{' '}
-              <span className="text-[#34e0a1] font-semibold">Direct Buyer Link in FIFO</span> se instant settlement paayein.
+              <b className="text-white">+10% Buyback Referral Royalty:</b> When your directs resell tokens in Phase 2 or Phase 3, 10% goes to you and 10% goes to the Community Salary Pool! Use your{' '}
+              <span className="text-[#34e0a1] font-semibold">Direct Buyer Link in FIFO</span> for instant settlement.
             </div>
           </div>
           <a
@@ -753,15 +753,15 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-[#8fb0b8]">
               <div className="bg-[#0b1f31] p-3 rounded-2xl border border-[#1d3a4c]/60">
                 <b className="text-white block mb-1">1. Direct (L1: 8%) + 10% Buyback Royalty</b>
-                Direct join par 8% instant commission milti hai, aur jab aapke directs Phase 2/3 me buyback sell karein tab 10% Sponsor Royalty milti hai.
+                Earn an 8% instant commission on direct joins, plus a 10% Sponsor Royalty whenever your directs complete Phase 2/3 buyback resales.
               </div>
               <div className="bg-[#0b1f31] p-3 rounded-2xl border border-[#1d3a4c]/60">
                 <b className="text-white block mb-1">2. Core Builders (Levels 2–10)</b>
-                L2 = 3.0%, L3 = 1.5%, L4–L5 = 1.0% each, aur L6–L10 = 0.4% each — early builders ko 1.5%–1% ka zyada reward!
+                L2 = 3.0%, L3 = 1.5%, L4–L5 = 1.0% each, and L6–L10 = 0.4% each — giving early builders higher rewards!
               </div>
               <div className="bg-[#0b1f31] p-3 rounded-2xl border border-[#1d3a4c]/60">
                 <b className="text-white block mb-1">3. Deep Downline (L11–20: 0.1%) & Withdraw</b>
-                L11–L20 par 0.1% lifetime override (Total 17.5% pool). Minimum $10 USDT withdrawal par 5% Admin Sustainability Fee apply hoti hai.
+                L11–L20 pays a 0.1% lifetime override (17.5% total pool). A 5% Admin Sustainability Fee applies on withdrawals (minimum $10 USDT).
               </div>
             </div>
           </div>
@@ -1086,7 +1086,7 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
         <div className="space-y-2">
           {claimHistory.length === 0 ? (
             <div className="py-5 text-center text-xs text-[#8fb0b8] bg-[#0b1f31] border border-[#1d3a4c] rounded-xl">
-              Abhi tak koi commission claim record nahi hua hai.
+              No commission claims have been recorded yet.
             </div>
           ) : (
             claimHistory.map((cl) => (

@@ -341,7 +341,7 @@ export async function connectWithWalletProvider(
 
   const firstAccount = Array.isArray(rawAccounts) ? String(rawAccounts[0] || '').trim() : '';
   if (!/^0x[a-fA-F0-9]{40}$/.test(firstAccount)) {
-    throw new Error('Wallet ne koi valid EVM address return nahi kiya.');
+    throw new Error('Wallet did not return a valid EVM address.');
   }
 
   setActiveWalletProvider(provider);

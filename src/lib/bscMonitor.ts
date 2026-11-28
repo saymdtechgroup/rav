@@ -477,7 +477,7 @@ export async function fetchUbtcOnChainAdminStatus(params: {
       'latest',
     ]);
     if (!code || code === '0x' || code === '0x0') {
-      return { ...empty, error: 'uBTC contract abhi is network par deploy nahi hua hai.' };
+      return { ...empty, error: 'uBTC contract is not deployed on this network yet.' };
     }
 
     const [owner, publicTrading, privateTraderCountRaw, dexPair, presaleRouter] = await Promise.all([
@@ -491,7 +491,7 @@ export async function fetchUbtcOnChainAdminStatus(params: {
     if (publicTrading === null) {
       return {
         ...empty,
-        error: 'Ye address naye uBTC.sol contract ka nahi lagta — Remix se naya uBTC.sol deploy karke address save karein.',
+        error: 'This address does not match the updated uBTC.sol contract — deploy the latest uBTC.sol from Remix and save the address.',
       };
     }
 
@@ -552,10 +552,10 @@ export async function executeUbtcAdminTx(params: {
   const eth = getActiveWalletProvider();
 
   if (!eth) {
-    throw new Error('Pehle apna Web3 wallet (MetaMask, Trust Wallet, OKX, Binance etc.) connect karein.');
+    throw new Error('Please connect your Web3 wallet first (MetaMask, Trust Wallet, OKX, Binance, etc.).');
   }
   if (!isValidEvmAddress(params.ubtcContract)) {
-    throw new Error('Pehle valid uBTC Contract address enter aur Save karein.');
+    throw new Error('Please enter and save a valid uBTC contract address first.');
   }
 
   const targetChainId = params.chainId === 97 ? 97 : 56;
@@ -601,7 +601,7 @@ export async function fetchRouterSalesAnalytics(params: {
   };
 
   if (!isValidEvmAddress(params.presaleContract)) {
-    return { ...empty, error: 'Valid Presale Router address save karne ke baad on-chain sales tracker chalega.' };
+    return { ...empty, error: 'On-chain sales tracker activates once a valid Presale Router address is saved.' };
   }
 
   const activeChainId = params.chainId === 97 ? 97 : 56;
@@ -613,7 +613,7 @@ export async function fetchRouterSalesAnalytics(params: {
       'latest',
     ]);
     if (!code || code === '0x' || code === '0x0') {
-      return { ...empty, error: 'Presale Router abhi is network par deploy nahi hua hai.' };
+      return { ...empty, error: 'Presale Router is not deployed on this network yet.' };
     }
 
     const trackerData = routerTrackerIface.encodeFunctionData('getAdminSalesTracker', []);
@@ -662,7 +662,7 @@ export async function fetchRouterSalesAnalytics(params: {
       error:
         err instanceof Error
           ? err.message
-          : 'Router tracker data read nahi ho paya — naya uBTCPresaleRouter.sol deploy karein.',
+          : 'Unable to read Router tracker data — deploy the latest uBTCPresaleRouter.sol.',
     };
   }
 }
@@ -681,7 +681,7 @@ export async function fetchRouterMlmRules(params: {
   };
 
   if (!isValidEvmAddress(params.presaleContract)) {
-    return { ...empty, error: 'Router address save karne ke baad on-chain MLM state dikhegi.' };
+    return { ...empty, error: 'On-chain MLM state will appear once a valid Router address is saved.' };
   }
 
   const activeChainId = params.chainId === 97 ? 97 : 56;
@@ -691,7 +691,7 @@ export async function fetchRouterMlmRules(params: {
       'latest',
     ]);
     if (!code || code === '0x' || code === '0x0') {
-      return { ...empty, error: 'Router contract deploy nahi hua hai.' };
+      return { ...empty, error: 'Router contract is not deployed on this network.' };
     }
 
     const callData = routerTrackerIface.encodeFunctionData('getMlmRules', []);
@@ -711,7 +711,7 @@ export async function fetchRouterMlmRules(params: {
   } catch (err) {
     return {
       ...empty,
-      error: err instanceof Error ? err.message : 'On-chain MLM rules read nahi ho paye.',
+      error: err instanceof Error ? err.message : 'Unable to read on-chain MLM rules.',
     };
   }
 }
@@ -728,10 +728,10 @@ export async function executeRouterMlmTx(params: {
   const eth = getActiveWalletProvider();
 
   if (!eth) {
-    throw new Error('Pehle apna Web3 wallet connect karein.');
+    throw new Error('Please connect your Web3 wallet first.');
   }
   if (!isValidEvmAddress(params.presaleContract)) {
-    throw new Error('Pehle valid Presale Router contract address Save karein.');
+    throw new Error('Please save a valid Presale Router contract address first.');
   }
 
   const targetChainId = params.chainId === 97 ? 97 : 56;

@@ -81,7 +81,7 @@ export const WalletConnectModal: React.FC<WalletConnectModalProps> = ({
       const msg =
         err instanceof Error
           ? err.message
-          : 'Wallet connection cancel hua ya reject kiya gaya. Dubara try karein.';
+          : 'Wallet connection was cancelled or rejected. Please try again.';
       setErrorMsg(msg);
     } finally {
       setConnectingId(null);
@@ -91,7 +91,7 @@ export const WalletConnectModal: React.FC<WalletConnectModalProps> = ({
   const handleSwitchNetwork = async () => {
     const provider = getActiveWalletProvider();
     if (!provider) {
-      setErrorMsg('Active wallet provider nahi mila. Pehle wallet reconnect karein.');
+      setErrorMsg('No active wallet provider found. Please reconnect your wallet first.');
       return;
     }
     setErrorMsg(null);
@@ -100,7 +100,7 @@ export const WalletConnectModal: React.FC<WalletConnectModalProps> = ({
       const nextChainId = await switchOrAddBscNetwork(provider, expectedChain);
       onNetworkSwitched(nextChainId);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Network switch nahi ho paya.');
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to switch network.');
     } finally {
       setSwitchingNetwork(false);
     }
@@ -137,7 +137,7 @@ export const WalletConnectModal: React.FC<WalletConnectModalProps> = ({
             <p className="text-xs text-[#8fb0b8] mt-0.5">
               {walletConnected
                 ? `${walletName || 'Web3 Wallet'} · BNB Smart Chain (BEP-20)`
-                : 'MetaMask, Trust Wallet, Binance, OKX, Coinbase, SafePal, Bitget, Rabby ya kisi bhi EVM wallet se connect karein'}
+                : 'Connect with MetaMask, Trust Wallet, Binance, OKX, Coinbase, SafePal, Bitget, Rabby, or any EVM wallet'}
             </p>
           </div>
           <button
@@ -281,9 +281,9 @@ export const WalletConnectModal: React.FC<WalletConnectModalProps> = ({
                 </div>
               ) : (
                 <div className="bg-[#081826] border border-[#ffb347]/35 rounded-2xl p-3 text-xs text-[#8fb0b8] space-y-1.5">
-                  <b className="text-[#ffb347] block">Koi Web3 Wallet Extension Detect Nahi Hua</b>
+                  <b className="text-[#ffb347] block">No Web3 Wallet Extension Detected</b>
                   <p className="leading-relaxed">
-                    Is browser me MetaMask, Trust Wallet, OKX ya Binance Wallet extension install nahi hai. Koi fake/demo wallet connect nahi kiya jayega — niche se apna wallet install karein ya mobile par Wallet App DApp Browser me open karein.
+                    No MetaMask, Trust Wallet, OKX, or Binance Wallet extension is installed in this browser. No fake or demo wallet will be connected — please install a wallet below or open this page inside your mobile Wallet App DApp Browser.
                   </p>
                 </div>
               )}

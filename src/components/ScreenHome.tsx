@@ -234,7 +234,7 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-[#8fb0b8] mt-0.5 leading-tight">
-                Wallet me market rate listing ke baad show hota hai; yahan live phase rate aur real dollar value dekhein.
+                Wallets display market rates after exchange listing; track live phase pricing and real dollar value here.
               </p>
             </div>
           </div>
@@ -349,7 +349,7 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
                 <span>Safe Exact-Approval Active</span>
               </div>
               <p className="text-[10px] text-[#8fb0b8] mt-1 leading-tight">
-                No scary "Unlimited Allowance" warning in MetaMask / Trust Wallet. Har swap par exact amount authorizer hota hai.
+                No scary "Unlimited Allowance" warning in MetaMask / Trust Wallet. Only the exact swap amount is authorized.
               </p>
             </div>
             <span className="text-[9px] text-[#3ddbd0] font-mono mt-1 block">

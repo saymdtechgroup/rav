@@ -150,7 +150,7 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
     if (withdrawableTokens <= 0) return;
     if (withdrawableSellerUSD < 10) {
       setWithdrawMessage(
-        `⚠️ Minimum withdrawal $10.00 USDT hai (abhi $${withdrawableSellerUSD.toFixed(2)} seller credit ready hai). More unlocked volume ke baad withdraw karein.`
+        `⚠️ Minimum withdrawal is $10.00 USDT (currently $${withdrawableSellerUSD.toFixed(2)} seller credit ready). Withdraw once more volume unlocks.`
       );
       setTimeout(() => setWithdrawMessage(null), 5000);
       return;
@@ -181,7 +181,7 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
             </span>
           </div>
           <p className="text-xs text-[#8fb0b8] mt-0.5">
-            Har phase ki alag First-In, First-Out queue line — aapke token split ke hisaab se exact position tracking
+            Separate First-In, First-Out priority queue per phase — exact position tracking based on your token split
           </p>
         </div>
       </div>
@@ -502,7 +502,7 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
               </span>
             </div>
             <p className="text-xs text-[#8fb0b8] mt-1">
-              Apne personal buyer link se bina FIFO line me wait kiye Phase 1, 2, 3 aur Phase 4 me apna allocated token turant bechein
+              Sell your allocated tokens immediately in Phase 1, 2, 3, or Phase 4 via your personal buyer link without waiting in the FIFO line
             </p>
           </div>
 
@@ -524,15 +524,15 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs text-[#8fb0b8]">
             <div className="bg-[#0b1f31] p-2.5 rounded-xl border border-[#1d3a4c]">
               <b className="text-[#34e0a1] block mb-1">1. User 50% Match (Queue-Capped)</b>
-              Buyer ke order me 50% aapke FIFO balance se fill hota hai. Phase 1 me <b>100% Seller Payout</b>; Phase 2–4 me <b>80% Seller Net USDT</b> credit hota hai.
+              50% of the buyer&apos;s order fills from your FIFO balance. Phase 1 credits <b>100% Seller Payout</b>; Phases 2–4 credit <b>80% Seller Net USDT</b>.
             </div>
             <div className="bg-[#0b1f31] p-2.5 rounded-xl border border-[#1d3a4c]">
               <b className="text-[#3ddbd0] block mb-1">2. 10% Sponsor + 10% Salary Pool</b>
-              Phase 2 ($2.50), Phase 3 ($12.50) aur Phase 4 ($62.50) resale par <b>10% Direct Sponsor Royalty</b> aur <b>10% Community Salary Pool</b> automatically distribute hota hai!
+              On Phase 2 ($2.50), Phase 3 ($12.50), and Phase 4 ($62.50) resales, <b>10% Direct Sponsor Royalty</b> and <b>10% Community Salary Pool</b> distribute automatically!
             </div>
             <div className="bg-[#0b1f31] p-2.5 rounded-xl border border-[#1d3a4c]">
               <b className="text-[#ffb347] block mb-1">3. 50% Company Match + Zero Wait</b>
-              Remaining 50% Company Treasury fulfill karti hai jisse 8% L1 referral income aur 4-phase + $312.50 listing ladder sustain rehta hai—bina queue wait ke!
+              Company Treasury fulfills the remaining 50%, sustaining 8% L1 referral income and the 4-phase + $312.50 listing ladder with zero queue wait!
             </div>
           </div>
         </div>
@@ -618,7 +618,7 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
         ) : (
           <div className="mt-3.5 p-3.5 rounded-2xl bg-[#0b1f31] border border-[#1d3a4c] flex flex-col sm:flex-row sm:items-center justify-between gap-2 relative z-10">
             <span className="text-xs text-[#8fb0b8]">
-              Apna personal Direct Buyer Link &amp; Fast-Track code generate karne ke liye real Web3 wallet connect karein.
+              Connect your real Web3 wallet to generate your personal Direct Buyer Link &amp; Fast-Track code.
             </span>
             {onToggleWallet && (
               <button
@@ -696,7 +696,7 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
                   {directSalesHistory.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="py-6 px-3 text-center font-sans text-xs text-[#8fb0b8]">
-                        Abhi tak koi Direct Fast-Track sale record nahi hui hai. Jab aapke link se buy hogi, real records yahan dikhenge.
+                        No Direct Fast-Track sales have been recorded yet. Live transactions via your link will appear here.
                       </td>
                     </tr>
                   ) : (
@@ -780,7 +780,7 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
                 {displayedOrders.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="py-8 px-3 text-center font-sans text-xs text-[#8fb0b8]">
-                      {currentPhaseInfo.name} me abhi tak koi FIFO sell order queue nahi hua hai.
+                      No FIFO sell orders have been queued in {currentPhaseInfo.name} yet.
                     </td>
                   </tr>
                 ) : (
@@ -892,11 +892,11 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
           </div>
           <div className="bg-[#0b1f31] p-3 rounded-xl border border-[#1d3a4c]/50">
             <b className="block text-white mb-1">2. 50/50 Queue-Capped Matching</b>
-            Har buyer purchase par 50% active FIFO seller (ya Direct Seller) se aur 50% Company Treasury se fulfill hota hai. Agar seller ke paas kam tokens bache hain, baki Company fill karti hai.
+            Every buyer purchase is split 50% from the active FIFO seller (or Direct Seller) and 50% from Company Treasury. If the seller holds fewer tokens, the Company covers the remainder.
           </div>
           <div className="bg-[#0b1f31] p-3 rounded-xl border border-[#1d3a4c]/50">
             <b className="block text-white mb-1">3. Partial Fills & Settlement</b>
-            Agar buyer 10 uBTC le to seller ke 5 uBTC bikenge aur baki 5 next buyer par bikenge. Unlocked USDT turant aapke wallet me withdraw hota hai.
+            If a buyer purchases 10 uBTC, 5 uBTC fills from the active seller and the remaining 5 fills on the next order. Unlocked USDT withdraws directly to your wallet.
           </div>
         </div>
       </div>
