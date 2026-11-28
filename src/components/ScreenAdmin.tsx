@@ -11,6 +11,7 @@ import {
 import { PHASES, PresaleGlobalConfig, RewardGlobalConfig } from '../types/presale';
 import { MlmAdminControlPanel } from './MlmAdminControlPanel';
 import { RewardAdminPanel } from './RewardAdminPanel';
+import { SOLIDITY_BLUEPRINTS } from '../data/solidityBlueprints';
 import {
   executeUbtcAdminTx,
   fetchBscReserveTelemetry,
@@ -94,6 +95,9 @@ export const ScreenAdmin: React.FC<ScreenAdminProps> = ({
   const [newPrivateTraderInput, setNewPrivateTraderInput] = useState('');
   const [onChainBusyKey, setOnChainBusyKey] = useState<string | null>(null);
   const [confirmOpenPublic, setConfirmOpenPublic] = useState(false);
+  const [showSolidityContracts, setShowSolidityContracts] = useState(false);
+  const [selectedContractId, setSelectedContractId] = useState<'zusd' | 'ubtc' | 'router'>('router');
+  const [copiedSolKey, setCopiedSolKey] = useState<string | null>(null);
 
   useEffect(() => {
     setDraftConfig({
@@ -1371,6 +1375,84 @@ export const ScreenAdmin: React.FC<ScreenAdminProps> = ({
             onCloseAdmin={() => setShowRewardPanel(false)}
           />
         )}
+      </div>
+
+      {/* Admin Smart Contract Solidity (.sol) Blueprints */}
+      <div className="rounded-2xl bg-[#0b1f31] border border-[#1d3a4c] p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-white font-display">
+              Smart Contract Solidity Blueprints (.sol)
+            </h3>
+            <p className="text-[11px] text-[#8fb0b8] mt-0.5">
+              Admin-only Remix / Hardhat deployment code for <span className="font-mono text-[#3ddbd0]">uBTCPresaleRouter.sol</span>, <span className="font-mono text-[#3ddbd0]">uBTC.sol</span> &amp; <span className="font-mono text-[#3ddbd0]">zUSD.sol</span>.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowSolidityContracts((prev) => !prev)}
+            className="px-3.5 py-2 rounded-xl bg-[#173246] hover:bg-[#1d3a4c] border border-[#1d3a4c] text-xs font-semibold text-[#34e0a1] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {showSolidityContracts ? 'Hide .sol Contracts' : 'Open .sol Contracts'}
+          </button>
+        </div>
+
+        {showSolidityContracts && (() => {
+          const activeBlueprint =
+            SOLIDITY_BLUEPRINTS.find((b) => b.id === selectedContractId) || SOLIDITY_BLUEPRINTS[0];
+          return (
+            <div className="space-y-3 pt-1">
+              <div className="flex items-center gap-1 bg-[#081826] p-1 rounded-xl border border-[#1d3a4c]">
+                {SOLIDITY_BLUEPRINTS.map((bp) => (
+                  <button
+                    key={bp.id}
+                    type="button"
+                    onClick={() => setSelectedContractId(bp.id)}
+                    className={`flex-1 py-2 px-2 rounded-lg text-xs font-mono font-semibold transition-all cursor-pointer truncate ${
+                      selectedContractId === bp.id
+                        ? 'bg-[#3ddbd0] text-[#04202a]'
+                        : 'text-[#8fb0b8] hover:text-white'
+                    }`}
+                  >
+                    {bp.filename.replace('contracts/', '')}
+                  </button>
+                ))}
+              </div>
+
+              <div className="bg-[#081826] border border-[#1d3a4c] rounded-2xl p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <b className="text-sm text-white block">{activeBlueprint.title}</b>
+                    <p className="text-xs text-[#8fb0b8] mt-0.5">{activeBlueprint.summary}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(activeBlueprint.code);
+                      setCopiedSolKey(activeBlueprint.id);
+                      setTimeout(() => setCopiedSolKey(null), 2000);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-[#0b7f86] hover:brightness-110 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                  >
+                    {copiedSolKey === activeBlueprint.id ? '✓ Copied .sol' : 'Copy Code'}
+                  </button>
+                </div>
+
+                <pre className="bg-[#040d16] border border-[#1d3a4c] rounded-xl p-3 text-[11px] font-mono text-[#c8e6e8] overflow-x-auto max-h-[340px] leading-relaxed">
+                  <code>{activeBlueprint.code}</code>
+                </pre>
+              </div>
+
+              <div className="bg-[#081826] border border-[#1d3a4c] rounded-xl p-3 text-xs text-[#8fb0b8] space-y-1">
+                <b className="text-[#34e0a1] block">Dual-Wallet Deploy Order (Remix IDE / Hardhat):</b>
+                <p>1. Apna <code className="text-white font-mono">uBTC.sol</code> deploy karein (pass <code className="text-white font-mono">treasuryWallet</code> &amp; <code className="text-white font-mono">initialOwner</code> — 21M supply Deposit Wallet me mint hogi).</p>
+                <p>2. Deploy <code className="text-white font-mono">uBTCPresaleRouter.sol</code> (pass <code className="text-white font-mono">usdt</code>, <code className="text-white font-mono">ubtc</code>, <code className="text-white font-mono">depositWallet</code>, <code className="text-white font-mono">withdrawalWallet</code>, <code className="text-white font-mono">voucherSigner</code>, <code className="text-white font-mono">18</code>, <code className="text-white font-mono">initialOwner</code>).</p>
+                <p>3. <b className="text-[#3ddbd0]">Owner</b> se <code className="text-white font-mono">uBTC.setPresaleRouter(Router)</code>, <b className="text-[#3ddbd0]">Deposit Wallet</b> se <code className="text-white font-mono">uBTC.approve(Router, 9_500_000e18)</code> aur <b className="text-[#34e0a1]">Withdrawal Wallet</b> se capped <code className="text-white font-mono">USDT.approve(Router, 25_000e18)</code> chalayein.</p>
+                <p>4. DEX Listing par <code className="text-white font-mono">uBTC.setDexPair(pair)</code> + <code className="text-white font-mono">uBTC.openPublicTrading()</code> run karke 1% daily sell limit ke saath PancakeSwap khol dein.</p>
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Multi-Tab Searchable Data Grid */}

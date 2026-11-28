@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { SOLIDITY_BLUEPRINTS, TOKEN_CONFIG } from '../data/solidityBlueprints';
+import { TOKEN_CONFIG } from '../data/solidityBlueprints';
 import { getActiveWalletProvider } from '../lib/walletProviders';
 
-export type SwapModalTab = 'vault' | 'wallet' | 'contracts';
+export type SwapModalTab = 'vault' | 'wallet';
 
 interface SwapVaultModalProps {
   isOpen: boolean;
@@ -33,7 +33,6 @@ export const SwapVaultModal: React.FC<SwapVaultModalProps> = ({
   const [direction, setDirection] = useState<'usdt_to_zusd' | 'zusd_to_usdt'>('usdt_to_zusd');
   const [amountInput, setAmountInput] = useState('100');
   const [statusMsg, setStatusMsg] = useState<{ text: string; isError: boolean } | null>(null);
-  const [selectedContractId, setSelectedContractId] = useState<'zusd' | 'ubtc' | 'router'>('router');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -118,9 +117,6 @@ export const SwapVaultModal: React.FC<SwapVaultModalProps> = ({
     setTimeout(() => setCopiedKey(null), 2000);
   };
 
-  const activeBlueprint =
-    SOLIDITY_BLUEPRINTS.find((b) => b.id === selectedContractId) || SOLIDITY_BLUEPRINTS[0];
-
   return (
     <div
       className="fixed inset-0 z-50 bg-[#03050c]/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
@@ -138,10 +134,10 @@ export const SwapVaultModal: React.FC<SwapVaultModalProps> = ({
         <div className="flex justify-between items-center mb-3">
           <div>
             <h2 id="swap-vault-title" className="text-lg font-bold text-white font-display">
-              zUSD Vault & Trust Wallet Hub
+              zUSD Vault &amp; Wallet Hub
             </h2>
             <p className="text-xs text-[#8fb0b8]">
-              1:1 USDT ⇄ zUSD Peg · Instant uBTC Delivery · Solidity Blueprints
+              1:1 USDT ⇄ zUSD Peg · Instant uBTC Delivery
             </p>
           </div>
           <button
@@ -178,19 +174,7 @@ export const SwapVaultModal: React.FC<SwapVaultModalProps> = ({
               activeTab === 'wallet' ? 'bg-[#0b7f86] text-white shadow' : 'text-[#8fb0b8] hover:text-white'
             }`}
           >
-            Trust Wallet Setup
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('contracts');
-              setStatusMsg(null);
-            }}
-            className={`flex-1 py-2 px-2 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              activeTab === 'contracts' ? 'bg-[#0b7f86] text-white shadow' : 'text-[#8fb0b8] hover:text-white'
-            }`}
-          >
-            .sol Contracts
+            Wallet Setup
           </button>
         </div>
 
@@ -409,55 +393,7 @@ export const SwapVaultModal: React.FC<SwapVaultModalProps> = ({
           </div>
         )}
 
-        {/* TAB 3: SOLIDITY (.sol) BLUEPRINTS */}
-        {activeTab === 'contracts' && (
-          <div className="space-y-3">
-            <div className="flex items-center gap-1 bg-[#0f2536] p-1 rounded-xl border border-[#1d3a4c]">
-              {SOLIDITY_BLUEPRINTS.map((bp) => (
-                <button
-                  key={bp.id}
-                  type="button"
-                  onClick={() => setSelectedContractId(bp.id)}
-                  className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-mono font-semibold transition-all cursor-pointer truncate ${
-                    selectedContractId === bp.id
-                      ? 'bg-[#3ddbd0] text-[#04202a]'
-                      : 'text-[#8fb0b8] hover:text-white'
-                  }`}
-                >
-                  {bp.filename.replace('contracts/', '')}
-                </button>
-              ))}
-            </div>
 
-            <div className="bg-[#0f2536] border border-[#1d3a4c] rounded-2xl p-3.5 space-y-2">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <b className="text-sm text-white block">{activeBlueprint.title}</b>
-                  <p className="text-xs text-[#8fb0b8] mt-0.5">{activeBlueprint.summary}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleCopyText(`code-${activeBlueprint.id}`, activeBlueprint.code)}
-                  className="px-3 py-1.5 rounded-xl bg-[#0b7f86] hover:brightness-110 text-white text-xs font-semibold shrink-0 cursor-pointer"
-                >
-                  {copiedKey === `code-${activeBlueprint.id}` ? '✓ Copied .sol' : 'Copy Code'}
-                </button>
-              </div>
-
-              <pre className="bg-[#040d16] border border-[#1d3a4c] rounded-xl p-3 text-[11px] font-mono text-[#c8e6e8] overflow-x-auto max-h-[260px] leading-relaxed">
-                <code>{activeBlueprint.code}</code>
-              </pre>
-            </div>
-
-            <div className="bg-[#081826] border border-[#1d3a4c] rounded-xl p-3 text-xs text-[#8fb0b8] space-y-1">
-              <b className="text-[#34e0a1] block">Dual-Wallet Deploy Order (Remix IDE / Hardhat):</b>
-              <p>1. Apna <code className="text-white font-mono">uBTC.sol</code> deploy karein (pass <code className="text-white font-mono">treasuryWallet</code> &amp; <code className="text-white font-mono">initialOwner</code> — 21M supply Deposit Wallet me mint hogi).</p>
-              <p>2. Deploy <code className="text-white font-mono">uBTCPresaleRouter.sol</code> (pass <code className="text-white font-mono">usdt</code>, <code className="text-white font-mono">ubtc</code>, <code className="text-white font-mono">depositWallet</code>, <code className="text-white font-mono">withdrawalWallet</code>, <code className="text-white font-mono">voucherSigner</code>, <code className="text-white font-mono">18</code>, <code className="text-white font-mono">initialOwner</code>).</p>
-              <p>3. <b className="text-[#3ddbd0]">Owner</b> se <code className="text-white font-mono">uBTC.setPresaleRouter(Router)</code>, <b className="text-[#3ddbd0]">Deposit Wallet</b> se <code className="text-white font-mono">uBTC.approve(Router, 9_500_000e18)</code> aur <b className="text-[#34e0a1]">Withdrawal Wallet</b> se capped <code className="text-white font-mono">USDT.approve(Router, 25_000e18)</code> chalayein.</p>
-              <p>4. DEX Listing par <code className="text-white font-mono">uBTC.setDexPair(pair)</code> + <code className="text-white font-mono">uBTC.openPublicTrading()</code> run karke 1% daily sell limit ke saath PancakeSwap khol dein.</p>
-            </div>
-          </div>
-        )}
 
         {statusMsg && (
           <p

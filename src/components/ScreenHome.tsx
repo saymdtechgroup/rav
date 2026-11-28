@@ -241,22 +241,13 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
 
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
             {onOpenSwapVault && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => onOpenSwapVault('vault')}
-                  className="px-2.5 py-1 rounded-xl text-xs font-semibold bg-[#0b7f86] hover:brightness-110 text-white transition-all cursor-pointer whitespace-nowrap"
-                >
-                  ⇄ Swap USDT/zUSD
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenSwapVault('contracts')}
-                  className="px-2.5 py-1 rounded-xl text-xs font-semibold bg-[#173246] hover:bg-[#1d3a4c] text-[#34e0a1] border border-[#34e0a1]/40 transition-all cursor-pointer whitespace-nowrap"
-                >
-                  .sol Blueprints
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => onOpenSwapVault('vault')}
+                className="px-2.5 py-1 rounded-xl text-xs font-semibold bg-[#0b7f86] hover:brightness-110 text-white transition-all cursor-pointer whitespace-nowrap"
+              >
+                ⇄ Swap USDT/zUSD
+              </button>
             )}
             <button
               type="button"
