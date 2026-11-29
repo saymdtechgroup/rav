@@ -1,13 +1,32 @@
 import React, { useState, useMemo } from 'react';
-import { FIFOOrder, SellPlan, DirectBuyerSaleRecord, PublicPresaleStats } from '../types/presale';
+import type { User } from 'firebase/auth';
+import {
+  FIFOOrder,
+  PHASES,
+  PresaleGlobalConfig,
+  SellPlan,
+  DirectBuyerSaleRecord,
+  PublicPresaleStats,
+} from '../types/presale';
+import {
+  executeReclaimUnfilledOnChain,
+  executeWithdrawEarnedUSDTOnChain,
+  LIVE_CONTRACT_DEFAULTS,
+  type UserRouterOnChainState,
+} from '../lib/bscMonitor';
+import { recordTransactionToDatabase } from '../lib/presaleDb';
 
 interface ScreenFIFOProps {
   sellPlan: SellPlan;
   curPhase: number;
   walletConnected: boolean;
   walletAddress: string;
+  firebaseUser?: User | null;
+  globalConfig?: PresaleGlobalConfig;
+  routerState?: UserRouterOnChainState | null;
   publicStats?: PublicPresaleStats | null;
   directSales?: DirectBuyerSaleRecord[];
+  onChainUpdated?: () => void;
   onToggleWallet?: () => void;
   onOpenPlan: () => void;
   onOpenBuy: () => void;
@@ -18,8 +37,12 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
   curPhase,
   walletConnected,
   walletAddress,
+  firebaseUser = null,
+  globalConfig,
+  routerState = null,
   publicStats = null,
   directSales = [],
+  onChainUpdated,
   onToggleWallet,
   onOpenPlan,
   onOpenBuy,
@@ -28,8 +51,10 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
   const [selectedPhase, setSelectedPhase] = useState<number>(Math.min(4, Math.max(0, curPhase)));
   const [filterMyOrders, setFilterMyOrders] = useState<boolean>(false);
   const [showAllRows, setShowAllRows] = useState<boolean>(false);
-  const [withdrawnTokensByPhase, setWithdrawnTokensByPhase] = useState<Record<number, number>>({});
+  const [isWithdrawing, setIsWithdrawing] = useState<boolean>(false);
+  const [isReclaiming, setIsReclaiming] = useState<boolean>(false);
   const [withdrawMessage, setWithdrawMessage] = useState<string | null>(null);
+  const [withdrawError, setWithdrawError] = useState<string | null>(null);
 
   // Direct Buyer Link State
   const [copiedDirectLink, setCopiedDirectLink] = useState(false);
@@ -137,36 +162,97 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
   const filteredOrders = filterMyOrders ? orders.filter((o) => o.isUser) : orders;
   const displayedOrders = showAllRows || filterMyOrders ? filteredOrders : filteredOrders.slice(0, 10);
 
-  // User unlocked vs withdrawn in active phase (Phase 2-4 80/10/10 Split + $10 Min + 5% Admin Withdrawal Fee)
-  const userFilledTokens = userOrder?.tokensFilled || 0;
-  const alreadyWithdrawn = withdrawnTokensByPhase[selectedPhase] || 0;
-  const withdrawableTokens = Math.max(0, userFilledTokens - alreadyWithdrawn);
-  const withdrawableGrossUSD = withdrawableTokens * currentPhaseInfo.price;
-  const withdrawableSellerUSD = selectedPhase > 0 && selectedPhase < 4 ? withdrawableGrossUSD * 0.80 : withdrawableGrossUSD;
-  const withdrawAdminFeeUSD = Number((withdrawableSellerUSD * 0.05).toFixed(2));
-  const withdrawableUSD = Number((withdrawableSellerUSD - withdrawAdminFeeUSD).toFixed(2));
+  // Live On-Chain Router queue & claimable USDT proceeds
+  const onChainClaimableGrossUSDT = routerState?.loaded ? routerState.claimableUSDT : 0;
+  const onChainPhaseQueue =
+    routerState?.loaded && selectedPhase < 4 ? routerState.phases[selectedPhase] : null;
+  const onChainRemainingEscrow = routerState?.loaded
+    ? routerState.phases.reduce((s, p) => s + (p.remainingInOrder || 0), 0)
+    : 0;
+  const canReclaimEscrow = Boolean(
+    hasConnectedWallet &&
+      routerState?.loaded &&
+      routerState.listingBonusUnlocked &&
+      onChainRemainingEscrow > 0
+  );
 
-  const handleWithdrawUnlocked = () => {
-    if (withdrawableTokens <= 0) return;
-    if (withdrawableSellerUSD < 10) {
-      setWithdrawMessage(
-        `⚠️ Minimum withdrawal is $10.00 USDT (currently $${withdrawableSellerUSD.toFixed(2)} seller credit ready). Withdraw once more volume unlocks.`
-      );
-      setTimeout(() => setWithdrawMessage(null), 5000);
+  const withdrawAdminFeeUSD = Number((onChainClaimableGrossUSDT * 0.05).toFixed(2));
+  const withdrawableNetUSD = Number((onChainClaimableGrossUSDT - withdrawAdminFeeUSD).toFixed(2));
+
+  const handleWithdrawUnlocked = async () => {
+    if (!hasConnectedWallet) {
+      onToggleWallet?.();
       return;
     }
-    setWithdrawnTokensByPhase((prev) => ({
-      ...prev,
-      [selectedPhase]: userFilledTokens,
-    }));
-    const resaleNote =
-      selectedPhase >= 1 && selectedPhase <= 3
-        ? ` | Phase ${selectedPhase + 1} Split: 80% Seller ($${withdrawableSellerUSD.toFixed(2)}), 10% Sponsor, 10% Pool`
-        : '';
-    setWithdrawMessage(
-      `💸 Withdrawn $${withdrawableUSD.toFixed(2)} Net USDT (5% Admin Fee: $${withdrawAdminFeeUSD.toFixed(2)} deducted)${resaleNote} — ${withdrawableTokens.toLocaleString('en-US')} uBTC verified!`
-    );
-    setTimeout(() => setWithdrawMessage(null), 6000);
+    if (onChainClaimableGrossUSDT < 10) {
+      setWithdrawError(
+        `Minimum withdrawal is $10.00 USDT (on-chain claimable proceeds: $${onChainClaimableGrossUSDT.toFixed(2)}).`
+      );
+      setTimeout(() => setWithdrawError(null), 5000);
+      return;
+    }
+
+    setIsWithdrawing(true);
+    setWithdrawError(null);
+    setWithdrawMessage(null);
+    try {
+      const chainId = globalConfig?.chainId || 56;
+      const presaleContract = globalConfig?.presaleContract || LIVE_CONTRACT_DEFAULTS.presaleContract;
+      const usdtContract = globalConfig?.usdtContract || LIVE_CONTRACT_DEFAULTS.usdtContract;
+
+      const res = await executeWithdrawEarnedUSDTOnChain({
+        chainId,
+        presaleContract,
+        usdtContract,
+      });
+
+      if (firebaseUser) {
+        await recordTransactionToDatabase(firebaseUser, {
+          walletAddress,
+          txHash: res.txHash,
+          type: 'withdraw',
+          currency: 'USDT',
+          amountUSD: res.netUSDT || withdrawableNetUSD,
+          tokensUBTC: 0,
+          phaseId: Math.min(4, curPhase),
+          phaseName: PHASES[Math.min(4, curPhase)]?.name || currentPhaseInfo.name,
+          note: `On-chain FIFO/Direct proceeds · Gross $${(res.grossUSDT || onChainClaimableGrossUSDT).toFixed(2)} - 5% Admin Fee ($${(res.feeUSDT || withdrawAdminFeeUSD).toFixed(2)})`,
+        }).catch(() => {});
+      }
+
+      setWithdrawMessage(
+        `💸 Withdrawn $${(res.netUSDT || withdrawableNetUSD).toFixed(2)} Net USDT on-chain! Tx: ${res.txHash.slice(0, 14)}…`
+      );
+      onChainUpdated?.();
+    } catch (err) {
+      setWithdrawError(err instanceof Error ? err.message : 'On-chain withdrawal failed.');
+    } finally {
+      setIsWithdrawing(false);
+    }
+  };
+
+  const handleReclaimUnfilledEscrow = async () => {
+    if (!hasConnectedWallet) {
+      onToggleWallet?.();
+      return;
+    }
+    setIsReclaiming(true);
+    setWithdrawError(null);
+    setWithdrawMessage(null);
+    try {
+      const res = await executeReclaimUnfilledOnChain({
+        chainId: globalConfig?.chainId || 56,
+        presaleContract: globalConfig?.presaleContract || LIVE_CONTRACT_DEFAULTS.presaleContract,
+      });
+      setWithdrawMessage(
+        `✓ Reclaimed ${res.reclaimedUBTC.toLocaleString('en-US')} unfilled escrow uBTC to your wallet! Tx: ${res.txHash.slice(0, 14)}…`
+      );
+      onChainUpdated?.();
+    } catch (err) {
+      setWithdrawError(err instanceof Error ? err.message : 'Unable to reclaim unfilled escrow uBTC.');
+    } finally {
+      setIsReclaiming(false);
+    }
   };
 
   return (
@@ -454,21 +540,53 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
           </div>
         )}
 
-        {/* Unlocked Withdraw Controls */}
-        {(withdrawableTokens > 0 || withdrawMessage) && (
-          <div className="pt-2 border-t border-[#1d3a4c]/50 space-y-2">
-            {withdrawableTokens > 0 && (
+        {/* On-Chain Unlocked Proceeds & Escrow Reclaim Controls */}
+        {(onChainClaimableGrossUSDT > 0 || canReclaimEscrow || (onChainPhaseQueue && onChainPhaseQueue.serialNumber > 0) || withdrawMessage || withdrawError) && (
+          <div className="pt-2.5 border-t border-[#1d3a4c]/50 space-y-2">
+            {onChainPhaseQueue && onChainPhaseQueue.serialNumber > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono bg-[#081826]/70 border border-[#1d3a4c] rounded-xl px-3 py-1.5 text-[#8fb0b8]">
+                <span>
+                  On-Chain Escrow Slot: <b className="text-[#3ddbd0]">#{onChainPhaseQueue.serialNumber}</b>
+                </span>
+                <span>
+                  Remaining in Slot: <b className="text-white">{onChainPhaseQueue.remainingInOrder.toLocaleString('en-US')} uBTC</b>
+                </span>
+              </div>
+            )}
+
+            {onChainClaimableGrossUSDT > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-[#8fb0b8]">
-                  Unlocked proceeds ready to claim on-chain:
+                  On-Chain Claimable Proceeds: <b className="text-white font-mono">${onChainClaimableGrossUSDT.toFixed(2)} USDT</b>
                 </span>
                 <button
                   type="button"
-                  onClick={handleWithdrawUnlocked}
+                  disabled={isWithdrawing || onChainClaimableGrossUSDT < 10}
+                  onClick={() => void handleWithdrawUnlocked()}
                   title="Min $10 USDT · 5% Admin Withdrawal Fee applied"
-                  className="text-xs bg-gradient-to-r from-[#34e0a1] to-[#3ddbd0] text-[#04202a] font-bold py-1.5 px-3.5 rounded-lg shadow hover:brightness-110 active:scale-95 transition-all cursor-pointer tabular-nums"
+                  className="text-xs bg-gradient-to-r from-[#34e0a1] to-[#3ddbd0] text-[#04202a] font-bold py-1.5 px-3.5 rounded-lg shadow hover:brightness-110 active:scale-95 transition-all cursor-pointer tabular-nums disabled:opacity-50"
                 >
-                  💸 Withdraw ${withdrawableUSD.toFixed(2)} Net (5% Fee)
+                  {isWithdrawing
+                    ? 'Confirming in Wallet…'
+                    : onChainClaimableGrossUSDT >= 10
+                    ? `💸 Withdraw $${withdrawableNetUSD.toFixed(2)} Net USDT`
+                    : `Min $10 USDT ($${onChainClaimableGrossUSDT.toFixed(2)} ready)`}
+                </button>
+              </div>
+            )}
+
+            {canReclaimEscrow && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-[#ffd700]">
+                  Exchange Listing unlocked: {onChainRemainingEscrow.toLocaleString('en-US')} unfilled uBTC in escrow.
+                </span>
+                <button
+                  type="button"
+                  disabled={isReclaiming}
+                  onClick={() => void handleReclaimUnfilledEscrow()}
+                  className="text-xs bg-[#ffd700] text-[#04202a] font-bold py-1.5 px-3.5 rounded-lg shadow hover:brightness-110 cursor-pointer disabled:opacity-50"
+                >
+                  {isReclaiming ? 'Reclaiming…' : '↩ Reclaim Unfilled uBTC'}
                 </button>
               </div>
             )}
@@ -476,6 +594,11 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
             {withdrawMessage && (
               <div className="text-xs text-[#34e0a1] bg-[#34e0a1]/10 border border-[#34e0a1]/30 rounded-xl p-2 font-mono">
                 {withdrawMessage}
+              </div>
+            )}
+            {withdrawError && (
+              <div className="text-xs text-rose-300 bg-rose-500/15 border border-rose-500/40 rounded-xl p-2">
+                ⚠️ {withdrawError}
               </div>
             )}
           </div>

@@ -1,14 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  PresaleGlobalConfig,
   RankRewardTier,
   RewardGlobalConfig,
   SellPlan,
   UserRewardsStatus,
 } from '../types/presale';
 import { DEFAULT_REWARD_CONFIG } from '../data/rewardDefaults';
+import { executeWithdrawWithVoucherOnChain, LIVE_CONTRACT_DEFAULTS } from '../lib/bscMonitor';
 import {
   claimRewardInDatabase,
+  confirmWithdrawVoucherInBackend,
+  prepareWithdrawVoucherInBackend,
   subscribeToRewardConfig,
   subscribeToUserRewardsStatus,
 } from '../lib/presaleDb';
@@ -17,7 +21,9 @@ interface ScreenRewardsProps {
   walletConnected: boolean;
   walletAddress: string;
   firebaseUser: User | null;
+  globalConfig?: PresaleGlobalConfig;
   sellPlan: SellPlan;
+  onChainUpdated?: () => void;
   onToggleWallet: () => void;
   onOpenBuy: () => void;
 }
@@ -26,7 +32,9 @@ export const ScreenRewards: React.FC<ScreenRewardsProps> = ({
   walletConnected,
   walletAddress,
   firebaseUser,
+  globalConfig,
   sellPlan,
+  onChainUpdated,
   onToggleWallet,
   onOpenBuy,
 }) => {
@@ -207,6 +215,10 @@ export const ScreenRewards: React.FC<ScreenRewardsProps> = ({
   };
 
   const handleClaimSalary = async (tier: RankRewardTier, cycleMonth: number) => {
+    if (!walletConnected || !/^0x[a-fA-F0-9]{40}$/.test(walletAddress)) {
+      onToggleWallet();
+      return;
+    }
     if (!firebaseUser) {
       showError('Please connect your wallet or sign in first to claim your salary.');
       return;
@@ -214,37 +226,97 @@ export const ScreenRewards: React.FC<ScreenRewardsProps> = ({
     setIsClaimingSalary(true);
     try {
       const claimType = cycleMonth === 1 ? 'first_salary' : 'monthly_salary';
-      const claim = await claimRewardInDatabase(firebaseUser, {
+      const voucher = await prepareWithdrawVoucherInBackend(firebaseUser, {
+        source: 'reward',
+        walletAddress,
         claimType,
         targetId: tier.id,
         cycleMonth,
-        walletAddress,
       });
+
+      const txRes = await executeWithdrawWithVoucherOnChain({
+        chainId: globalConfig?.chainId || 56,
+        presaleContract: globalConfig?.presaleContract || LIVE_CONTRACT_DEFAULTS.presaleContract,
+        usdtContract: globalConfig?.usdtContract || LIVE_CONTRACT_DEFAULTS.usdtContract,
+        grossAmountRaw: voucher.grossAmountRaw,
+        nonce: voucher.nonce,
+        deadline: voucher.deadline,
+        signature: voucher.signature,
+      });
+
+      const res = await confirmWithdrawVoucherInBackend(firebaseUser, {
+        source: 'reward',
+        txHash: txRes.txHash,
+        walletAddress,
+        claimType,
+        targetId: tier.id,
+        cycleMonth,
+      });
+
+      const claimedVal = res.claim?.rewardValueUSD || voucher.grossUSD;
+      const netVal = txRes.netUSDT || Number((claimedVal * 0.95).toFixed(2));
       showToast(
-        `🎉 ${claim.rankTitle} ($${claim.rewardValueUSD.toLocaleString()} USDT) recorded in the PostgreSQL ledger!`
+        `🎉 ${tier.rankTitle} Month ${cycleMonth}: $${netVal.toLocaleString()} Net USDT settled on-chain! Tx: ${txRes.txHash.slice(0, 12)}…`
       );
+      onChainUpdated?.();
     } catch (err) {
-      showError(err instanceof Error ? err.message : 'Salary claim failed.');
+      showError(err instanceof Error ? err.message : 'On-chain salary claim failed.');
     } finally {
       setIsClaimingSalary(false);
     }
   };
 
   const handleClaimRoyalty = async () => {
+    if (!walletConnected || !/^0x[a-fA-F0-9]{40}$/.test(walletAddress)) {
+      onToggleWallet();
+      return;
+    }
     if (!firebaseUser) {
       showError('Please connect your wallet or sign in first to claim royalty rewards.');
       return;
     }
+    if (claimableRoyaltyPool < 10) {
+      showError(
+        `Minimum on-chain USDT withdrawal is $10.00 (currently $${claimableRoyaltyPool.toFixed(2)} accrued).`
+      );
+      return;
+    }
     setIsClaimingRoyalty(true);
     try {
-      const claim = await claimRewardInDatabase(firebaseUser, {
-        claimType: 'royalty',
-        targetId: activeRank?.id || 'royalty',
+      const targetId = activeRank?.id || 'royalty';
+      const voucher = await prepareWithdrawVoucherInBackend(firebaseUser, {
+        source: 'reward',
         walletAddress,
+        claimType: 'royalty',
+        targetId,
       });
-      showToast(`💎 $${claim.rewardValueUSD.toFixed(2)} USDT claim from the Global Royalty Pool recorded!`);
+
+      const txRes = await executeWithdrawWithVoucherOnChain({
+        chainId: globalConfig?.chainId || 56,
+        presaleContract: globalConfig?.presaleContract || LIVE_CONTRACT_DEFAULTS.presaleContract,
+        usdtContract: globalConfig?.usdtContract || LIVE_CONTRACT_DEFAULTS.usdtContract,
+        grossAmountRaw: voucher.grossAmountRaw,
+        nonce: voucher.nonce,
+        deadline: voucher.deadline,
+        signature: voucher.signature,
+      });
+
+      const res = await confirmWithdrawVoucherInBackend(firebaseUser, {
+        source: 'reward',
+        txHash: txRes.txHash,
+        walletAddress,
+        claimType: 'royalty',
+        targetId,
+      });
+
+      const claimedVal = res.claim?.rewardValueUSD || voucher.grossUSD;
+      const netVal = txRes.netUSDT || Number((claimedVal * 0.95).toFixed(2));
+      showToast(
+        `💎 $${netVal.toFixed(2)} Net USDT Royalty settled on-chain! Tx: ${txRes.txHash.slice(0, 12)}…`
+      );
+      onChainUpdated?.();
     } catch (err) {
-      showError(err instanceof Error ? err.message : 'Royalty claim failed.');
+      showError(err instanceof Error ? err.message : 'On-chain royalty claim failed.');
     } finally {
       setIsClaimingRoyalty(false);
     }
@@ -593,14 +665,19 @@ export const ScreenRewards: React.FC<ScreenRewardsProps> = ({
           <button
             type="button"
             onClick={() => void handleClaimRoyalty()}
-            disabled={claimableRoyaltyPool < 1 || isClaimingRoyalty}
+            disabled={claimableRoyaltyPool < 10 || isClaimingRoyalty}
+            title="Min $10 USDT on-chain payout · 5% Admin Fee"
             className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shadow cursor-pointer inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0 ${
-              claimableRoyaltyPool >= 1
+              claimableRoyaltyPool >= 10
                 ? 'bg-gradient-to-r from-[#0b7f86] to-[#34e0a1] text-white hover:brightness-110 active:scale-95'
                 : 'bg-[#173246] text-[#8fb0b8] opacity-60 cursor-not-allowed'
             }`}
           >
-            {isClaimingRoyalty ? 'Claiming…' : `⚡ Claim Royalty ($${claimableRoyaltyPool.toFixed(2)})`}
+            {isClaimingRoyalty
+              ? 'Claiming…'
+              : claimableRoyaltyPool >= 10
+              ? `⚡ Claim Royalty ($${(claimableRoyaltyPool * 0.95).toFixed(2)} Net)`
+              : `⚡ Min $10 ($${claimableRoyaltyPool.toFixed(2)} Ready)`}
           </button>
         </div>
 

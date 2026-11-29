@@ -9,14 +9,18 @@ import {
 } from '../types/presale';
 import type { PurchaseMeta } from '../App';
 import { getActiveWalletProvider } from '../lib/walletProviders';
+import { executeBuyWithUSDTOnChain, LIVE_CONTRACT_DEFAULTS } from '../lib/bscMonitor';
 
 interface BuyModalProps {
   isOpen: boolean;
   onClose: () => void;
   curPhase: number;
+  chainId?: number;
   walletConnected: boolean;
   connectedWalletAddress: string;
   ubtcContract?: string;
+  usdtContract?: string;
+  presaleContract?: string;
   sellPlan: SellPlan;
   usdtBalance?: number;
   zusdBalance?: number;
@@ -40,9 +44,12 @@ export const BuyModal: React.FC<BuyModalProps> = ({
   isOpen,
   onClose,
   curPhase,
+  chainId = 56,
   walletConnected,
   connectedWalletAddress,
-  ubtcContract = '0x3a9Db88cE8863A29c0f9F2a6D1244E36e1c2E74B',
+  ubtcContract = LIVE_CONTRACT_DEFAULTS.ubtcContract,
+  usdtContract = LIVE_CONTRACT_DEFAULTS.usdtContract,
+  presaleContract = LIVE_CONTRACT_DEFAULTS.presaleContract,
   sellPlan,
   usdtBalance = 0,
   zusdBalance = 0,
@@ -56,7 +63,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
   onTokensPurchased,
 }) => {
   const [payAmount, setPayAmount] = useState('100');
-  const [currency, setCurrency] = useState<'USDT' | 'zUSD' | 'BNB' | 'ETH'>('USDT');
+  const [currency] = useState<'USDT'>('USDT');
   const [isProcessing, setIsProcessing] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ text: string; isError: boolean } | null>(null);
   const [useDirectSellerLink, setUseDirectSellerLink] = useState(true);
@@ -198,7 +205,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
           params: {
             type: 'ERC20',
             options: {
-              address: ubtcContract || '0x3a9Db88cE8863A29c0f9F2a6D1244E36e1c2E74B',
+              address: ubtcContract || LIVE_CONTRACT_DEFAULTS.ubtcContract,
               symbol: 'uBTC',
               decimals: 18,
               image: 'https://cdn-icons-png.flaticon.com/512/2592/2592231.png',
@@ -223,20 +230,20 @@ export const BuyModal: React.FC<BuyModalProps> = ({
     setEditingRefs(false);
   };
 
-  const handleBuy = () => {
+  const handleBuy = async () => {
     if (!walletConnected) {
       onConnectWallet();
       return;
     }
 
-    if (ubtcReceived <= 0) {
-      setStatusMsg({ text: 'Please enter a valid amount greater than 0.', isError: true });
+    if (ubtcReceived <= 0 || parsedPay <= 0) {
+      setStatusMsg({ text: 'Please enter a valid USDT amount greater than 0.', isError: true });
       return;
     }
 
     if (minBuyAllowedUSD > 0 && payInUSD < minBuyAllowedUSD) {
       setStatusMsg({
-        text: `Minimum entry amount is $${minBuyAllowedUSD.toLocaleString('en-US')} USD (your order: $${payInUSD.toFixed(2)}).`,
+        text: `Minimum entry amount is $${minBuyAllowedUSD.toLocaleString('en-US')} USDT (your order: $${payInUSD.toFixed(2)}).`,
         isError: true,
       });
       return;
@@ -244,36 +251,52 @@ export const BuyModal: React.FC<BuyModalProps> = ({
 
     setIsProcessing(true);
     setStatusMsg({
-      text: `🛡️ Safe Exact Approval: Authorizing exact ${parsedPay} ${currency} only (No unlimited allowance warning)...`,
+      text: `🛡️ Safe Exact Approval: Authorizing exact ${parsedPay} USDT only…`,
       isError: false,
     });
 
-    setTimeout(() => {
-      setIsProcessing(false);
-      onTokensPurchased(ubtcReceived, payInUSD, {
-        currency,
+    try {
+      const chainRes = await executeBuyWithUSDTOnChain({
+        chainId,
+        usdtContract,
+        presaleContract,
+        usdtAmountUSD: payInUSD,
+        directSeller: useDirectSellerLink && isPresalePhase ? directSellerWallet : '',
+        referrer: referredByWallet,
+        onProgress: (msg) => setStatusMsg({ text: msg, isError: false }),
+      });
+
+      const actualTokens = chainRes.ubtcDelivered > 0 ? Math.round(chainRes.ubtcDelivered) : ubtcReceived;
+      const actualUSD = chainRes.usdtPaid > 0 ? chainRes.usdtPaid : payInUSD;
+      const actualSellerTokens = Math.round(chainRes.sellerTokensSold);
+      const actualCompanyTokens = Math.max(0, actualTokens - actualSellerTokens);
+      const actualSellerPayout = Number(chainRes.sellerNetPayoutUSD.toFixed(2));
+      const actualCompanyProceeds = Number(Math.max(0, actualUSD - actualSellerPayout).toFixed(2));
+      const actualReferralUSD = Number(chainRes.referralCreditedUSD.toFixed(2));
+      const actualBonus = chainRes.eliteBonusLocked > 0 ? chainRes.eliteBonusLocked : eliteBonusTokens;
+
+      onTokensPurchased(actualTokens, actualUSD, {
+        txHash: chainRes.txHash,
+        currency: 'USDT',
         buyerRole: 'self',
-        directSellerUsed: useDirectSellerLink && isPresalePhase,
-        sellerTokensFulfilled,
-        sellerPayoutUSD,
-        companyTokensFulfilled,
-        companyProceedsUSD,
-        referralCommissionUSD,
+        directSellerUsed: useDirectSellerLink && isPresalePhase && actualSellerTokens > 0,
+        sellerTokensFulfilled: actualSellerTokens,
+        sellerPayoutUSD: actualSellerPayout,
+        companyTokensFulfilled: actualCompanyTokens,
+        companyProceedsUSD: actualCompanyProceeds,
+        referralCommissionUSD: actualReferralUSD,
         commissionBasisUSD,
         referrerWallet: referredByWallet,
         directSellerWallet,
         packageTier: detectedTier,
-        eliteBonusTokens,
+        eliteBonusTokens: actualBonus,
       });
 
       const bonusNote =
-        eliteBonusTokens > 0
-          ? ` +${eliteBonusTokens.toLocaleString('en-US')} uBTC Elite (+3%) Bonus unlocks at Listing!`
+        actualBonus > 0
+          ? ` +${actualBonus.toLocaleString('en-US')} uBTC Elite (+3%) Bonus locked until Listing!`
           : '';
-      const successText =
-        useDirectSellerLink && isPresalePhase
-          ? `Purchased ${ubtcReceived.toLocaleString('en-US')} uBTC (${detectedTier.toUpperCase()} tier${bonusNote}). Seller ${shortAddr(directSellerWallet)} sold ${sellerTokensFulfilled.toLocaleString('en-US')} uBTC (+$${sellerPayoutUSD.toFixed(2)}), Admin Wallet received $${companyProceedsUSD.toFixed(2)} ${currency}. L1 ${activeL1Rate}% Bonus: +$${referralCommissionUSD.toFixed(2)}.`
-          : `Purchased ${ubtcReceived.toLocaleString('en-US')} uBTC (${detectedTier.toUpperCase()} tier${bonusNote}) — delivered to wallet. Admin Wallet received $${payInUSD.toFixed(2)} ${currency}. L1 ${activeL1Rate}% Bonus: +$${referralCommissionUSD.toFixed(2)}.`;
+      const successText = `✓ On-Chain Confirmed! Received ${actualTokens.toLocaleString('en-US')} uBTC in wallet (${detectedTier.toUpperCase()}${bonusNote}) · Tx: ${chainRes.txHash.slice(0, 12)}…`;
 
       setStatusMsg({
         text: successText,
@@ -283,8 +306,15 @@ export const BuyModal: React.FC<BuyModalProps> = ({
       setTimeout(() => {
         setStatusMsg(null);
         onClose();
-      }, 2800);
-    }, 1200);
+      }, 3600);
+    } catch (err) {
+      setStatusMsg({
+        text: err instanceof Error ? err.message : 'On-chain purchase failed.',
+        isError: true,
+      });
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   return (
@@ -315,41 +345,16 @@ export const BuyModal: React.FC<BuyModalProps> = ({
           </button>
         </div>
 
-        {/* Currency Tabs (USDT Primary Simple Direct Flow) */}
-        <div className="flex gap-1.5 mb-3 bg-[#0f2536] p-1 rounded-xl">
-          {(['USDT', 'zUSD', 'BNB', 'ETH'] as const).map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => setCurrency(c)}
-              className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                currency === c ? 'bg-[#0b7f86] text-white shadow' : 'text-[#8fb0b8] hover:text-white'
-              }`}
-            >
-              {c === 'USDT' ? '💵 USDT' : c}
-            </button>
-          ))}
-        </div>
-
-
-
-        {currency === 'zUSD' && (
-          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 mb-2 rounded-lg bg-[#3ddbd0]/10 border border-[#3ddbd0]/30 text-[11px] text-[#3ddbd0]">
-            <span>1 zUSD = 1.00 USDT · Bal: {zusdBalance.toLocaleString('en-US')} zUSD</span>
-            {onOpenSwapVault && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenSwapVault();
-                }}
-                className="font-bold underline hover:text-white cursor-pointer shrink-0"
-              >
-                Mint / Swap zUSD →
-              </button>
-            )}
+        {/* Settlement Currency (BEP-20 USDT Mainnet Smart Contract) */}
+        <div className="flex items-center justify-between gap-2 mb-3 bg-[#0f2536] border border-[#1d3a4c] px-3 py-2 rounded-xl text-xs">
+          <div className="flex items-center gap-2">
+            <span className="px-2 py-0.5 rounded-md bg-[#0b7f86] text-white font-bold">💵 USDT (BEP-20)</span>
+            <span className="text-[#8fb0b8]">BSC Mainnet Direct Smart Contract</span>
           </div>
-        )}
+          <span className="font-mono text-[#34e0a1] font-semibold tabular-nums">
+            Bal: ${usdtBalance.toLocaleString('en-US', { maximumFractionDigits: 2 })}
+          </span>
+        </div>
 
         {/* Hybrid Pro 10x Package Tier Quick Selector */}
         <div className="mb-2.5">

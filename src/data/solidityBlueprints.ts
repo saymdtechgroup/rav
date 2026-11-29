@@ -24,7 +24,7 @@ export const TOKEN_CONFIG = {
     symbol: 'uBTC',
     name: 'MicroBitcoin',
     decimals: 18,
-    contractAddress: '0x3a9Db88cE8863A29c0f9F2a6D1244E36e1c2E74B',
+    contractAddress: '0x773bbAcbD4cfee6Bde38944669Bd0af748E211B8',
     image: 'https://cdn-icons-png.flaticon.com/512/2592/2592231.png',
   },
 };

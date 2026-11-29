@@ -17,7 +17,6 @@ import { SwapVaultModal, type SwapModalTab } from './components/SwapVaultModal';
 import { WalletConnectModal } from './components/WalletConnectModal';
 import {
   PHASES,
-  HYBRID_10X_CONFIG,
   PackageTierId,
   ScreenId,
   SellPlan,
@@ -40,7 +39,12 @@ import {
   setActiveWalletProvider,
   type Eip1193WalletProvider,
 } from './lib/walletProviders';
-import { fetchWalletTokenBalances } from './lib/bscMonitor';
+import {
+  LIVE_CONTRACT_DEFAULTS,
+  fetchUserRouterState,
+  fetchWalletTokenBalances,
+  type UserRouterOnChainState,
+} from './lib/bscMonitor';
 import {
   ensureInvestorProfileAndPlan,
   saveProfileToDatabase,
@@ -48,7 +52,6 @@ import {
   recordDirectSaleToDatabase,
   recordMLMReferralToDatabase,
   recordTransactionToDatabase,
-  claimAllMLMReferralsInDatabase,
   subscribeToUserSellPlan,
   subscribeToMLMReferrals,
   subscribeToPublicPresaleStats,
@@ -65,6 +68,7 @@ const STORAGE_KEY_DIRECT_SELLER = 'ubtc-direct-seller-v1';
 const STORAGE_KEY_ZUSD_BAL = 'ubtc-zusd-bal-v1';
 
 export interface PurchaseMeta {
+  txHash?: string;
   currency: string;
   buyerRole?: 'external_buyer' | 'self';
   packageTier?: PackageTierId;
@@ -93,9 +97,9 @@ export default function App() {
     curPhase: 0,
     networkName: 'BNB Smart Chain (BEP-20)',
     chainId: 56,
-    ubtcContract: '0x3a9Db88cE8863A29c0f9F2a6D1244E36e1c2E74B',
-    presaleContract: '',
-    usdtContract: '0x55d398326f99059fF775485246999027B3197955',
+    ubtcContract: LIVE_CONTRACT_DEFAULTS.ubtcContract,
+    presaleContract: LIVE_CONTRACT_DEFAULTS.presaleContract,
+    usdtContract: LIVE_CONTRACT_DEFAULTS.usdtContract,
     adminWallet: '',
     depositWallet: '',
     withdrawalWallet: '',
@@ -138,9 +142,12 @@ export default function App() {
   const [swapVaultOpen, setSwapVaultOpen] = useState(false);
   const [swapVaultTab, setSwapVaultTab] = useState<SwapModalTab>('vault');
 
-  // Real On-Chain Wallet Balances (BNB, USDT BEP-20) + Vault zUSD Balance
+  // Real On-Chain Wallet Balances (BNB, USDT BEP-20, uBTC) + Router State
   const [bnbBalance, setBnbBalance] = useState<number>(0);
   const [usdtBalance, setUsdtBalance] = useState<number>(0);
+  const [ubtcOnChainBalance, setUbtcOnChainBalance] = useState<number>(0);
+  const [routerState, setRouterState] = useState<UserRouterOnChainState | null>(null);
+  const [chainRefreshNonce, setChainRefreshNonce] = useState<number>(0);
   const [zusdBalance, setZusdBalance] = useState<number>(() => {
     try {
       const booted = localStorage.getItem('ubtc-booted-clean-v3');
@@ -411,23 +418,39 @@ export default function App() {
     };
   }, [walletConnected]);
 
-  // Real On-Chain BNB & USDT BEP-20 Balance Sync whenever a real wallet is connected
+  // Real On-Chain BNB, USDT, uBTC & PresaleRouter State Sync whenever a real wallet is connected
   useEffect(() => {
     if (!walletConnected || !/^0x[a-fA-F0-9]{40}$/.test(walletAddress)) {
+      setUbtcOnChainBalance(0);
+      setRouterState(null);
       return;
     }
     let active = true;
     const syncBalances = async () => {
       try {
-        const res = await fetchWalletTokenBalances({
-          chainId: connectedChainId,
-          walletAddress,
-          usdtContract: globalConfig.usdtContract,
-          ubtcContract: globalConfig.ubtcContract,
-        });
+        const activeChain = globalConfig.chainId === 97 ? 97 : 56;
+        const routerAddr = globalConfig.presaleContract || LIVE_CONTRACT_DEFAULTS.presaleContract;
+        const [res, rState] = await Promise.all([
+          fetchWalletTokenBalances({
+            chainId: connectedChainId === 97 ? 97 : activeChain,
+            walletAddress,
+            usdtContract: globalConfig.usdtContract || LIVE_CONTRACT_DEFAULTS.usdtContract,
+            ubtcContract: globalConfig.ubtcContract || LIVE_CONTRACT_DEFAULTS.ubtcContract,
+          }),
+          fetchUserRouterState({
+            chainId: activeChain,
+            presaleContract: routerAddr,
+            usdtContract: globalConfig.usdtContract || LIVE_CONTRACT_DEFAULTS.usdtContract,
+            walletAddress,
+          }),
+        ]);
         if (active) {
           setBnbBalance(res.bnbBalance);
           setUsdtBalance(res.usdtBalance);
+          setUbtcOnChainBalance(res.ubtcOnChainBalance);
+          if (rState.loaded) {
+            setRouterState(rState);
+          }
         }
       } catch {
         // ignore transient RPC errors
@@ -439,7 +462,16 @@ export default function App() {
       active = false;
       window.clearInterval(timer);
     };
-  }, [walletConnected, walletAddress, connectedChainId, globalConfig.usdtContract, globalConfig.ubtcContract]);
+  }, [
+    walletConnected,
+    walletAddress,
+    connectedChainId,
+    globalConfig.chainId,
+    globalConfig.usdtContract,
+    globalConfig.ubtcContract,
+    globalConfig.presaleContract,
+    chainRefreshNonce,
+  ]);
 
   // Ensure silent Firebase Anonymous session for Web3 Wallet DApp users (no Gmail required)
   const ensureWalletAuthSession = async (overrideAddr?: string): Promise<User | null> => {
@@ -650,6 +682,8 @@ export default function App() {
     setWalletName('');
     setBnbBalance(0);
     setUsdtBalance(0);
+    setUbtcOnChainBalance(0);
+    setRouterState(null);
     try {
       localStorage.removeItem('ubtc-wallet-addr-v1');
     } catch {
@@ -657,7 +691,7 @@ export default function App() {
     }
   };
 
-  const handleSavePlan = (updated: SellPlan) => {
+  const handleSavePlan = (updated: SellPlan, lockTxHash?: string) => {
     setSellPlan((prev) => {
       if (prev.planLocked) return prev;
       const lockedPlan: SellPlan = {
@@ -673,24 +707,27 @@ export default function App() {
       void (async () => {
         const activeUser = firebaseUser || (await ensureWalletAuthSession());
         if (activeUser) {
-          await saveSellPlanToDatabase(activeUser, lockedPlan, walletAddress);
-          await recordTransactionToDatabase(activeUser, {
-            walletAddress,
-            txHash: `lock-${Date.now().toString(16)}`,
-            type: 'plan_lock',
-            currency: 'uBTC',
-            amountUSD: 0,
-            tokensUBTC:
-              (lockedPlan.sellLive || 0) +
-              (lockedPlan.sellPhase2 || 0) +
-              (lockedPlan.sellPhase3 || 0) +
-              (lockedPlan.sellPhase4 || 0) +
-              (lockedPlan.sellListing || 0),
-            phaseId: Math.min(4, curPhase),
-            phaseName: PHASES[curPhase]?.name || 'Listing',
-            note: `P1:${lockedPlan.sellLive} P2:${lockedPlan.sellPhase2} P3:${lockedPlan.sellPhase3} P4:${lockedPlan.sellPhase4 || 0} List:${lockedPlan.sellListing}`,
-          });
+          await saveSellPlanToDatabase(activeUser, lockedPlan, walletAddress, { lockTxHash });
+          if (lockTxHash) {
+            await recordTransactionToDatabase(activeUser, {
+              walletAddress,
+              txHash: lockTxHash,
+              type: 'plan_lock',
+              currency: 'uBTC',
+              amountUSD: 0,
+              tokensUBTC:
+                (lockedPlan.sellLive || 0) +
+                (lockedPlan.sellPhase2 || 0) +
+                (lockedPlan.sellPhase3 || 0) +
+                (lockedPlan.sellPhase4 || 0) +
+                (lockedPlan.sellListing || 0),
+              phaseId: Math.min(4, curPhase),
+              phaseName: PHASES[curPhase]?.name || 'Listing',
+              note: `P1:${lockedPlan.sellLive} P2:${lockedPlan.sellPhase2} P3:${lockedPlan.sellPhase3} P4:${lockedPlan.sellPhase4 || 0} List:${lockedPlan.sellListing}`,
+            });
+          }
         }
+        setChainRefreshNonce((n) => n + 1);
       })();
       return lockedPlan;
     });
@@ -716,6 +753,9 @@ export default function App() {
   };
 
   const handleTokensPurchased = (purchasedTokens: number, costUSD: number, meta?: PurchaseMeta) => {
+    const txHash = meta?.txHash || '';
+    let nextComputedPlan: SellPlan | null = null;
+
     setSellPlan((prev) => {
       const sellerSoldInPhase =
         meta?.directSellerUsed &&
@@ -739,34 +779,6 @@ export default function App() {
           ? Number((sellerSoldInPhase * (PHASES[Math.min(3, curPhase)]?.price || 0) * 0.10).toFixed(2))
           : 0;
 
-      // If simulating an External Buyer (User B) buying via User A's Direct Seller link,
-      // User A's phase sale allocation decreases (e.g. 10 -> 5 -> 0) and earnings credit,
-      // while Buyer B keeps the bought tokens!
-      if (meta?.buyerRole === 'external_buyer') {
-        const updated: SellPlan = {
-          ...prev,
-          sellLive: updatedLiveAfterDirect,
-          sellPhase2: updatedP2AfterDirect,
-          sellPhase3: updatedP3AfterDirect,
-          sellPhase4: updatedP4AfterDirect,
-          directSoldLive: (prev.directSoldLive ?? 0) + (curPhase === 0 ? sellerSoldInPhase : 0),
-          directSoldPhase2: (prev.directSoldPhase2 ?? 0) + (curPhase === 1 ? sellerSoldInPhase : 0),
-          directSoldPhase3: (prev.directSoldPhase3 ?? 0) + (curPhase === 2 ? sellerSoldInPhase : 0),
-          directSoldPhase4: (prev.directSoldPhase4 ?? 0) + (curPhase === 3 ? sellerSoldInPhase : 0),
-          directEarningsUSD: Number(((prev.directEarningsUSD ?? 0) + (sellerSoldInPhase > 0 ? meta?.sellerPayoutUSD ?? 0 : 0)).toFixed(2)),
-          communityPoolContributedUSD: Number(((prev.communityPoolContributedUSD ?? 0) + communityPoolAddUSD).toFixed(2)),
-        };
-        try {
-          localStorage.setItem(STORAGE_KEY_PLAN, JSON.stringify(updated));
-        } catch {
-          // ignore
-        }
-        if (firebaseUser) {
-          void saveSellPlanToDatabase(firebaseUser, updated, walletAddress);
-        }
-        return updated;
-      }
-
       // Self-buy: add newly purchased tokens to connected wallet's portfolio + Elite +3% locked bonus
       const newHeld = prev.tokensHeld + purchasedTokens;
       const max10PctLive = Math.floor(newHeld * 0.10);
@@ -780,8 +792,7 @@ export default function App() {
         boughtPhase: prev.planLocked ? prev.boughtPhase : Math.min(3, curPhase),
         packageTier: meta?.packageTier || prev.packageTier || 'community',
         bonusTokensLocked: updatedBonusLocked,
-        // weighted average buy price
-        buyPrice: Number(((prev.tokensHeld * prev.buyPrice + costUSD) / newHeld).toFixed(4)),
+        buyPrice: newHeld > 0 ? Number(((prev.tokensHeld * prev.buyPrice + costUSD) / newHeld).toFixed(4)) : prev.buyPrice,
         sellLive: prev.planLocked
           ? updatedLiveAfterDirect
           : curPhase === 0 && sellerSoldInPhase > 0
@@ -812,58 +823,21 @@ export default function App() {
         planLocked: prev.planLocked,
         planLockedAt: prev.planLockedAt,
       };
+      nextComputedPlan = updated;
       try {
         localStorage.setItem(STORAGE_KEY_PLAN, JSON.stringify(updated));
       } catch {
         // ignore
       }
-      if (firebaseUser) {
-        void saveSellPlanToDatabase(firebaseUser, updated, walletAddress);
-      }
       return updated;
     });
 
-    // Update simulated zUSD / USDT wallet balances for Self-Buy & Seller Payouts
-    if (meta?.buyerRole !== 'external_buyer') {
-      if (meta?.currency === 'zUSD') {
-        setZusdBalance((prev) => {
-          const next = Math.max(0, Number((prev - costUSD).toFixed(2)));
-          try {
-            localStorage.setItem(STORAGE_KEY_ZUSD_BAL, String(next));
-          } catch {
-            // ignore
-          }
-          return next;
-        });
-      } else if (meta?.currency === 'USDT') {
-        setUsdtBalance((prev) => Math.max(0, Number((prev - costUSD).toFixed(2))));
-      }
-    }
+    // Trigger live on-chain balance & router state re-sync
+    setChainRefreshNonce((n) => n + 1);
 
-    if (
-      meta?.directSellerUsed &&
-      meta.sellerPayoutUSD > 0 &&
-      meta.directSellerWallet.toLowerCase() === walletAddress.toLowerCase()
-    ) {
-      setZusdBalance((prev) => {
-        const next = Number((prev + meta.sellerPayoutUSD).toFixed(2));
-        try {
-          localStorage.setItem(STORAGE_KEY_ZUSD_BAL, String(next));
-        } catch {
-          // ignore
-        }
-        return next;
-      });
-    }
-
-    // Live MLM Level 1 Commission Logging (Anti-Double-Payout: only 8% of Company's share in Direct Sale!)
     const commissionUSD = meta ? meta.referralCommissionUSD : Number((costUSD * 0.08).toFixed(2));
     const commissionBasis = meta ? meta.commissionBasisUSD : costUSD;
-    const buyerDisplayWallet =
-      meta?.buyerRole === 'external_buyer'
-        ? meta.directSellerWallet || walletAddress || 'External Buyer'
-        : walletAddress || 'Connected Investor';
-    const txHash = `buy-${Date.now().toString(16)}`;
+    const buyerDisplayWallet = walletAddress || 'Connected Investor';
     const tokensForMlm = meta ? meta.companyTokensFulfilled : purchasedTokens;
     const newMember: MLMDownlineMember = {
       id: `live-${Date.now()}`,
@@ -882,50 +856,56 @@ export default function App() {
       try {
         const activeUser = firebaseUser || (await ensureWalletAuthSession());
         if (activeUser) {
-          await recordTransactionToDatabase(activeUser, {
-            walletAddress: buyerDisplayWallet,
-            txHash,
-            type: 'buy',
-            currency: meta?.currency || 'USDT',
-            amountUSD: costUSD,
-            tokensUBTC: purchasedTokens,
-            phaseId: Math.min(3, curPhase),
-            phaseName: PHASES[Math.min(3, curPhase)].name,
-            referrerWallet: meta?.referrerWallet || referredByWallet,
-            directSellerWallet: meta?.directSellerUsed ? meta.directSellerWallet : '',
-            note: meta?.directSellerUsed
-              ? `Direct split: ${meta.sellerTokensFulfilled} seller / ${meta.companyTokensFulfilled} company`
-              : 'Direct Company Treasury buy',
-          });
-
-          await recordMLMReferralToDatabase(activeUser, {
-            buyerWallet: buyerDisplayWallet,
-            referrerWallet: meta?.referrerWallet || referredByWallet,
-            level: 1,
-            totalInvestedUSD: Number(commissionBasis.toFixed(2)),
-            tokensBought: tokensForMlm,
-            commissionEarnedUSD: commissionUSD,
-          });
-
-          if (meta?.directSellerUsed && meta.sellerTokensFulfilled > 0) {
-            await recordDirectSaleToDatabase(activeUser, {
-              id: `dbs-${Date.now()}`,
+          if (nextComputedPlan) {
+            await saveSellPlanToDatabase(activeUser, nextComputedPlan, walletAddress, { txHash });
+          }
+          if (txHash) {
+            await recordTransactionToDatabase(activeUser, {
+              walletAddress: buyerDisplayWallet,
               txHash,
-              buyerWallet: buyerDisplayWallet,
-              sellerWallet: meta.directSellerWallet,
+              type: 'buy',
+              currency: meta?.currency || 'USDT',
+              amountUSD: costUSD,
+              tokensUBTC: purchasedTokens,
               phaseId: Math.min(3, curPhase),
               phaseName: PHASES[Math.min(3, curPhase)].name,
-              totalTokensBought: purchasedTokens,
-              userTokensSold: meta.sellerTokensFulfilled,
-              companyTokensSold: meta.companyTokensFulfilled,
-              tokenPrice: PHASES[Math.min(3, curPhase)].price,
-              totalUSD: costUSD,
-              userPayoutUSD: meta.sellerPayoutUSD,
-              companyProceedsUSD: meta.companyProceedsUSD,
-              referralCommissionUSD: commissionUSD,
-              timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
-              status: 'completed',
+              referrerWallet: meta?.referrerWallet || referredByWallet,
+              directSellerWallet: meta?.directSellerUsed ? meta.directSellerWallet : '',
+              note: meta?.directSellerUsed
+                ? `Direct split: ${meta.sellerTokensFulfilled} seller / ${meta.companyTokensFulfilled} company`
+                : 'Direct Company Treasury buy',
             });
+
+            await recordMLMReferralToDatabase(activeUser, {
+              buyerWallet: buyerDisplayWallet,
+              referrerWallet: meta?.referrerWallet || referredByWallet,
+              level: 1,
+              totalInvestedUSD: Number(commissionBasis.toFixed(2)),
+              tokensBought: tokensForMlm,
+              commissionEarnedUSD: commissionUSD,
+              txHash,
+            });
+
+            if (meta?.directSellerUsed && meta.sellerTokensFulfilled > 0) {
+              await recordDirectSaleToDatabase(activeUser, {
+                id: `dbs-${Date.now()}`,
+                txHash,
+                buyerWallet: buyerDisplayWallet,
+                sellerWallet: meta.directSellerWallet,
+                phaseId: Math.min(3, curPhase),
+                phaseName: PHASES[Math.min(3, curPhase)].name,
+                totalTokensBought: purchasedTokens,
+                userTokensSold: meta.sellerTokensFulfilled,
+                companyTokensSold: meta.companyTokensFulfilled,
+                tokenPrice: PHASES[Math.min(3, curPhase)].price,
+                totalUSD: costUSD,
+                userPayoutUSD: meta.sellerPayoutUSD,
+                companyProceedsUSD: meta.companyProceedsUSD,
+                referralCommissionUSD: commissionUSD,
+                timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
+                status: 'completed',
+              });
+            }
           }
         } else {
           setMlmLiveMembers((prev) => [newMember, ...prev]);
@@ -934,31 +914,14 @@ export default function App() {
           }
         }
       } catch (err) {
-        console.error('Purchase background sync failed gracefully:', err);
+        console.error('Purchase background sync failed:', err);
       }
     })();
   };
 
-  const handleClearMlmLiveBonus = () => {
-    const gross = mlmBonusClaimableUSD;
-    if (gross < HYBRID_10X_CONFIG.minWithdrawalUSD && gross > 0) {
-      return;
-    }
-    const feeRate = HYBRID_10X_CONFIG.withdrawalFeePercent / 100;
-    const feeUSD = Number((gross * feeRate).toFixed(2));
-    const netUSD = Number((gross - feeUSD).toFixed(2));
-
+  const handleClearMlmLiveBonus = (feeUSD = 0) => {
     setMlmBonusClaimableUSD(0);
-    if (netUSD > 0) {
-      setZusdBalance((prev) => {
-        const next = Number((prev + netUSD).toFixed(2));
-        try {
-          localStorage.setItem(STORAGE_KEY_ZUSD_BAL, String(next));
-        } catch {
-          // ignore
-        }
-        return next;
-      });
+    if (feeUSD > 0) {
       setSellPlan((prev) => {
         const updated: SellPlan = {
           ...prev,
@@ -975,25 +938,7 @@ export default function App() {
         return updated;
       });
     }
-    void (async () => {
-      const activeUser = firebaseUser || (await ensureWalletAuthSession());
-      if (activeUser) {
-        await claimAllMLMReferralsInDatabase(activeUser);
-        if (netUSD > 0) {
-          await recordTransactionToDatabase(activeUser, {
-            walletAddress,
-            txHash: `claim-${Date.now().toString(16)}`,
-            type: 'withdraw',
-            currency: 'USDT',
-            amountUSD: netUSD,
-            tokensUBTC: 0,
-            phaseId: Math.min(4, curPhase),
-            phaseName: PHASES[curPhase]?.name || 'Listing',
-            note: `Gross $${gross.toFixed(2)} - 5% Admin Fee ($${feeUSD.toFixed(2)}) -> $${netUSD.toFixed(2)} Net USDT`,
-          });
-        }
-      }
-    })();
+    setChainRefreshNonce((n) => n + 1);
   };
 
   const handleOpenSwapVault = (tab: SwapModalTab = 'vault') => {
@@ -1063,6 +1008,8 @@ export default function App() {
             walletAddress={walletAddress}
             connectedWalletName={walletName}
             bnbBalance={bnbBalance}
+            ubtcOnChainBalance={ubtcOnChainBalance}
+            routerState={routerState}
             onToggleWallet={handleToggleWallet}
             sellPlan={sellPlan}
             usdtBalance={usdtBalance}
@@ -1074,6 +1021,7 @@ export default function App() {
             rewardsStatus={rewardsStatus}
             rewardConfig={rewardConfig}
             globalConfig={globalConfig}
+            onChainUpdated={() => setChainRefreshNonce((n) => n + 1)}
             onNavigate={navigateTo}
             onOpenBuy={() => setBuyModalOpen(true)}
             onOpenPlan={() => setPlanModalOpen(true)}
@@ -1087,8 +1035,12 @@ export default function App() {
             curPhase={curPhase}
             walletConnected={walletConnected}
             walletAddress={walletAddress}
+            firebaseUser={firebaseUser}
+            globalConfig={globalConfig}
+            routerState={routerState}
             publicStats={publicStats}
             directSales={directSales}
+            onChainUpdated={() => setChainRefreshNonce((n) => n + 1)}
             onToggleWallet={handleToggleWallet}
             onOpenPlan={() => setPlanModalOpen(true)}
             onOpenBuy={() => setBuyModalOpen(true)}
@@ -1099,6 +1051,8 @@ export default function App() {
           <ScreenMLM
             walletConnected={walletConnected}
             walletAddress={walletAddress}
+            firebaseUser={firebaseUser}
+            globalConfig={globalConfig}
             onToggleWallet={handleToggleWallet}
             onOpenBuy={() => setBuyModalOpen(true)}
             liveMembers={mlmLiveMembers}
@@ -1118,7 +1072,9 @@ export default function App() {
             walletConnected={walletConnected}
             walletAddress={walletAddress}
             firebaseUser={firebaseUser}
+            globalConfig={globalConfig}
             sellPlan={sellPlan}
+            onChainUpdated={() => setChainRefreshNonce((n) => n + 1)}
             onToggleWallet={handleToggleWallet}
             onOpenBuy={() => setBuyModalOpen(true)}
           />
@@ -1292,9 +1248,12 @@ export default function App() {
         isOpen={buyModalOpen}
         onClose={() => setBuyModalOpen(false)}
         curPhase={curPhase}
+        chainId={globalConfig.chainId}
         walletConnected={walletConnected}
         connectedWalletAddress={walletAddress}
-        ubtcContract={globalConfig.ubtcContract}
+        ubtcContract={globalConfig.ubtcContract || LIVE_CONTRACT_DEFAULTS.ubtcContract}
+        usdtContract={globalConfig.usdtContract || LIVE_CONTRACT_DEFAULTS.usdtContract}
+        presaleContract={globalConfig.presaleContract || LIVE_CONTRACT_DEFAULTS.presaleContract}
         sellPlan={sellPlan}
         usdtBalance={usdtBalance}
         zusdBalance={zusdBalance}
@@ -1312,6 +1271,11 @@ export default function App() {
         isOpen={planModalOpen}
         onClose={() => setPlanModalOpen(false)}
         plan={sellPlan}
+        chainId={globalConfig.chainId}
+        walletConnected={walletConnected}
+        ubtcContract={globalConfig.ubtcContract || LIVE_CONTRACT_DEFAULTS.ubtcContract}
+        presaleContract={globalConfig.presaleContract || LIVE_CONTRACT_DEFAULTS.presaleContract}
+        onConnectWallet={handleToggleWallet}
         onSavePlan={handleSavePlan}
       />
 
@@ -1321,7 +1285,7 @@ export default function App() {
         onClose={() => setSwapVaultOpen(false)}
         usdtBalance={usdtBalance}
         zusdBalance={zusdBalance}
-        ubtcBalance={sellPlan.tokensHeld}
+        ubtcBalance={ubtcOnChainBalance || sellPlan.tokensHeld}
         walletConnected={walletConnected}
         onConnectWallet={handleToggleWallet}
         onSwapVault={handleSwapVault}
@@ -1338,7 +1302,7 @@ export default function App() {
         targetChainId={globalConfig.chainId}
         bnbBalance={bnbBalance}
         usdtBalance={usdtBalance}
-        ubtcBalance={sellPlan.tokensHeld}
+        ubtcBalance={ubtcOnChainBalance || sellPlan.tokensHeld}
         onConnected={handleWalletConnected}
         onNetworkSwitched={(newChainId) => setConnectedChainId(newChainId)}
         onDisconnect={handleDisconnectWallet}

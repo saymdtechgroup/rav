@@ -26,7 +26,15 @@ import {
   getUserRewardsStatusFromSql,
   resetRewardConfigInSql,
   saveRewardConfigInSql,
+  validateRewardEligibilityInSql,
 } from './src/db/rewardsRepo.ts';
+import {
+  getVoucherSignerInfo,
+  isValidAddress,
+  isValidTxHash,
+  signWithdrawVoucherEip712,
+  verifyRouterTxOnBsc,
+} from './src/lib/bscVerify.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -146,38 +154,119 @@ app.get('/api/sell-plan', requireAuth, async (req: AuthRequest, res: Response) =
   }
 });
 
-// Save authenticated investor sell plan (enforces 10% Live Cap & irreversible lock)
+// Save authenticated investor sell plan (enforces 10% Live Cap & irreversible on-chain escrow lock)
 app.put('/api/sell-plan', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const meta = resolveAuthMeta(req);
     const body = req.body || {};
+    const cfg = await getPresaleConfigFromSql();
+    const existing = await getUserSellPlanFromSql(meta.uid);
+    const incomingPlan = body.sellPlan || {};
+    const walletAddr = typeof body.walletAddress === 'string' ? body.walletAddress : '';
+
+    if (isValidAddress(cfg.presaleContract)) {
+      const prevHeld = existing?.tokensHeld || 0;
+      const nextHeld = Number(incomingPlan.tokensHeld) || 0;
+      if (nextHeld > prevHeld + 0.0001) {
+        const buyTxHash = typeof body.txHash === 'string' ? body.txHash : '';
+        await verifyRouterTxOnBsc({
+          chainId: cfg.chainId,
+          txHash: buyTxHash,
+          presaleContract: cfg.presaleContract,
+          expectedEvent: 'PurchasedDirectUSDT',
+          expectedActorWallet: walletAddr || undefined,
+        });
+      }
+
+      const lockingNow = Boolean(incomingPlan.planLocked) && !existing?.planLocked;
+      const totalQueueP1To4 =
+        (Number(incomingPlan.sellLive) || 0) +
+        (Number(incomingPlan.sellPhase2) || 0) +
+        (Number(incomingPlan.sellPhase3) || 0) +
+        (Number(incomingPlan.sellPhase4) || 0);
+      if (lockingNow && totalQueueP1To4 > 0) {
+        const lockTxHash = typeof body.lockTxHash === 'string' ? body.lockTxHash : '';
+        await verifyRouterTxOnBsc({
+          chainId: cfg.chainId,
+          txHash: lockTxHash,
+          presaleContract: cfg.presaleContract,
+          expectedEvent: 'QueuedForSale',
+          expectedActorWallet: walletAddr || undefined,
+        });
+      }
+    }
+
     const sellPlan = await saveSellPlanInSql(
       {
         uid: meta.uid,
         email: meta.verifiedEmail,
-        walletAddress: typeof body.walletAddress === 'string' ? body.walletAddress : '',
+        walletAddress: walletAddr,
         authType: meta.authType,
       },
-      body.sellPlan || {},
-      typeof body.walletAddress === 'string' ? body.walletAddress : ''
+      incomingPlan,
+      walletAddr
     );
     res.json({ sellPlan });
   } catch (error) {
     console.error('PUT /api/sell-plan error:', error);
-    res.status(500).json({ error: 'Failed to save sell plan' });
+    const msg = error instanceof Error ? error.message : 'Failed to save sell plan';
+    res.status(400).json({ error: msg });
   }
 });
 
-// Record transaction ledger entry for authenticated investor
+// Record transaction ledger entry for authenticated investor (verified on BSC when router is active)
 app.post('/api/transactions', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const meta = resolveAuthMeta(req);
     const body = req.body || {};
+    const cfg = await getPresaleConfigFromSql();
+    const walletAddr = typeof body.walletAddress === 'string' ? body.walletAddress : '';
+    const txHash = typeof body.txHash === 'string' ? body.txHash : '';
+    const txType = String(body.type || 'buy');
+
+    if (isValidAddress(cfg.presaleContract) && ['buy', 'plan_lock', 'withdraw'].includes(txType)) {
+      if (txType === 'buy') {
+        await verifyRouterTxOnBsc({
+          chainId: cfg.chainId,
+          txHash,
+          presaleContract: cfg.presaleContract,
+          expectedEvent: 'PurchasedDirectUSDT',
+          expectedActorWallet: walletAddr || undefined,
+        });
+      } else if (txType === 'plan_lock') {
+        await verifyRouterTxOnBsc({
+          chainId: cfg.chainId,
+          txHash,
+          presaleContract: cfg.presaleContract,
+          expectedEvent: 'QueuedForSale',
+          expectedActorWallet: walletAddr || undefined,
+        });
+      } else if (txType === 'withdraw') {
+        try {
+          await verifyRouterTxOnBsc({
+            chainId: cfg.chainId,
+            txHash,
+            presaleContract: cfg.presaleContract,
+            expectedEvent: 'ProceedsWithdrawn',
+            expectedActorWallet: walletAddr || undefined,
+          });
+        } catch {
+          await verifyRouterTxOnBsc({
+            chainId: cfg.chainId,
+            txHash,
+            presaleContract: cfg.presaleContract,
+            expectedEvent: 'VoucherWithdrawn',
+            expectedActorWallet: walletAddr || undefined,
+          });
+        }
+      }
+    }
+
     const record = await recordTransactionInSql(
       {
         uid: meta.uid,
         email: meta.verifiedEmail,
-        walletAddress: typeof body.walletAddress === 'string' ? body.walletAddress : '',
+        walletAddress: walletAddr,
         authType: meta.authType,
       },
       body
@@ -185,7 +274,8 @@ app.post('/api/transactions', requireAuth, async (req: AuthRequest, res: Respons
     res.status(201).json({ transaction: record });
   } catch (error) {
     console.error('POST /api/transactions error:', error);
-    res.status(500).json({ error: 'Failed to record transaction' });
+    const msg = error instanceof Error ? error.message : 'Failed to record transaction';
+    res.status(400).json({ error: msg });
   }
 });
 
@@ -207,6 +297,15 @@ app.post('/api/direct-sales', requireAuth, async (req: AuthRequest, res: Respons
   try {
     const meta = resolveAuthMeta(req);
     const body = req.body || {};
+    const cfg = await getPresaleConfigFromSql();
+    if (isValidAddress(cfg.presaleContract)) {
+      await verifyRouterTxOnBsc({
+        chainId: cfg.chainId,
+        txHash: String(body.txHash || ''),
+        presaleContract: cfg.presaleContract,
+        expectedEvent: 'PurchasedDirectUSDT',
+      });
+    }
     const record = await recordDirectSaleInSql(
       {
         uid: meta.uid,
@@ -218,7 +317,8 @@ app.post('/api/direct-sales', requireAuth, async (req: AuthRequest, res: Respons
     res.status(201).json({ directSale: record });
   } catch (error) {
     console.error('POST /api/direct-sales error:', error);
-    res.status(500).json({ error: 'Failed to record direct sale' });
+    const msg = error instanceof Error ? error.message : 'Failed to record direct sale';
+    res.status(400).json({ error: msg });
   }
 });
 
@@ -233,34 +333,208 @@ app.get('/api/mlm-referrals', requireAuth, async (req: AuthRequest, res: Respons
   }
 });
 
-// Record MLM referral commission entry
+// Record MLM referral commission entry (verified against BSC buy tx)
 app.post('/api/mlm-referrals', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const meta = resolveAuthMeta(req);
+    const body = req.body || {};
+    const cfg = await getPresaleConfigFromSql();
+    if (isValidAddress(cfg.presaleContract)) {
+      await verifyRouterTxOnBsc({
+        chainId: cfg.chainId,
+        txHash: String(body.txHash || ''),
+        presaleContract: cfg.presaleContract,
+        expectedEvent: 'PurchasedDirectUSDT',
+      });
+    }
     const record = await recordMLMReferralInSql(
       {
         uid: meta.uid,
         email: meta.verifiedEmail,
         authType: meta.authType,
       },
-      req.body || {}
+      body
     );
     res.status(201).json({ referral: record });
   } catch (error) {
     console.error('POST /api/mlm-referrals error:', error);
-    res.status(500).json({ error: 'Failed to record MLM referral' });
+    const msg = error instanceof Error ? error.message : 'Failed to record MLM referral';
+    res.status(400).json({ error: msg });
   }
 });
 
-// Atomically claim all unclaimed MLM referral bonuses for authenticated user
+// Atomically claim all unclaimed MLM referral bonuses after on-chain confirmation
 app.post('/api/mlm-referrals/claim', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    const cfg = await getPresaleConfigFromSql();
+    const txHash = String(req.body?.txHash || '');
+    const walletAddr = String(req.body?.walletAddress || '');
+    if (isValidAddress(cfg.presaleContract)) {
+      try {
+        await verifyRouterTxOnBsc({
+          chainId: cfg.chainId,
+          txHash,
+          presaleContract: cfg.presaleContract,
+          expectedEvent: 'ProceedsWithdrawn',
+          expectedActorWallet: walletAddr || undefined,
+        });
+      } catch {
+        await verifyRouterTxOnBsc({
+          chainId: cfg.chainId,
+          txHash,
+          presaleContract: cfg.presaleContract,
+          expectedEvent: 'VoucherWithdrawn',
+          expectedActorWallet: walletAddr || undefined,
+        });
+      }
+    }
     const result = await claimAllMLMReferralsInSql(req.user!.uid);
     res.json(result);
   } catch (error) {
     console.error('POST /api/mlm-referrals/claim error:', error);
-    res.status(500).json({ error: 'Failed to claim MLM referral bonuses' });
+    const msg = error instanceof Error ? error.message : 'Failed to claim MLM referral bonuses';
+    res.status(400).json({ error: msg });
   }
+});
+
+// Prepare signed EIP-712 WithdrawVoucher for eligible MLM or Reward payouts ($10+ USDT)
+app.post('/api/vouchers/prepare', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const meta = resolveAuthMeta(req);
+    const body = req.body || {};
+    const source = String(body.source || '');
+    const walletAddress = String(body.walletAddress || '').trim();
+    if (!isValidAddress(walletAddress)) {
+      res.status(400).json({ error: 'Valid connected BEP-20 wallet address is required.' });
+      return;
+    }
+
+    const cfg = await getPresaleConfigFromSql();
+    let grossUSD = 0;
+
+    if (source === 'mlm') {
+      const mlmData = await getUserMLMReferralsFromSql(meta.uid);
+      grossUSD = mlmData.unclaimedBonusUSD;
+      if (grossUSD < 10) {
+        res.status(400).json({ error: `Minimum withdrawal is $10.00 USDT (available: $${grossUSD.toFixed(2)}).` });
+        return;
+      }
+    } else if (source === 'reward') {
+      const claimType = String(body.claimType || '');
+      if (!['first_salary', 'monthly_salary', 'royalty'].includes(claimType)) {
+        res.status(400).json({ error: 'Only USDT reward payouts use EIP-712 vouchers.' });
+        return;
+      }
+      const eligible = await validateRewardEligibilityInSql(meta.uid, {
+        claimType: claimType as 'first_salary' | 'monthly_salary' | 'royalty',
+        targetId: String(body.targetId || ''),
+        cycleMonth: body.cycleMonth !== undefined ? Number(body.cycleMonth) : undefined,
+      });
+      grossUSD = eligible.rewardValueUSD;
+    } else {
+      res.status(400).json({ error: 'Invalid voucher source.' });
+      return;
+    }
+
+    const voucher = await signWithdrawVoucherEip712({
+      chainId: cfg.chainId,
+      presaleContract: cfg.presaleContract,
+      recipient: walletAddress,
+      grossUSD,
+    });
+
+    res.json({ voucher });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Failed to prepare EIP-712 withdrawal voucher';
+    const status = msg.includes('VOUCHER_SIGNER_PRIVATE_KEY') ? 503 : 400;
+    console.error('POST /api/vouchers/prepare error:', error);
+    res.status(status).json({ error: msg });
+  }
+});
+
+// Verify on-chain VoucherWithdrawn receipt and commit DB claim atomically
+app.post('/api/vouchers/confirm', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const meta = resolveAuthMeta(req);
+    const body = req.body || {};
+    const source = String(body.source || '');
+    const txHash = String(body.txHash || '').trim();
+    const walletAddress = String(body.walletAddress || '').trim();
+
+    if (!isValidTxHash(txHash)) {
+      res.status(400).json({ error: 'Valid on-chain transaction hash (0x...) is required.' });
+      return;
+    }
+
+    const cfg = await getPresaleConfigFromSql();
+    const verified = await verifyRouterTxOnBsc({
+      chainId: cfg.chainId,
+      txHash,
+      presaleContract: cfg.presaleContract,
+      expectedEvent: 'VoucherWithdrawn',
+      expectedActorWallet: walletAddress || undefined,
+    });
+
+    if (source === 'mlm') {
+      const claimRes = await claimAllMLMReferralsInSql(meta.uid);
+      await recordTransactionInSql(
+        {
+          uid: meta.uid,
+          email: meta.verifiedEmail,
+          walletAddress,
+          authType: meta.authType,
+        },
+        {
+          walletAddress,
+          txHash,
+          type: 'withdraw',
+          currency: 'USDT',
+          amountUSD: verified.voucherWithdrawn?.netUSDT || claimRes.claimedUSD,
+          tokensUBTC: 0,
+          phaseId: Math.min(4, cfg.curPhase),
+          phaseName: 'MLM Voucher Payout',
+          note: `On-chain VoucherWithdrawn · Gross $${verified.voucherWithdrawn?.grossUSDT.toFixed(2) || claimRes.claimedUSD.toFixed(2)} (5% fee deducted)`,
+        }
+      );
+      res.json({ confirmed: true, txHash, claimedUSD: claimRes.claimedUSD });
+      return;
+    }
+
+    if (source === 'reward') {
+      const claimType = String(body.claimType || '');
+      if (!['first_salary', 'monthly_salary', 'royalty'].includes(claimType)) {
+        res.status(400).json({ error: 'Invalid reward claim type.' });
+        return;
+      }
+      const claim = await claimRewardInSql(
+        {
+          uid: meta.uid,
+          email: meta.verifiedEmail,
+          walletAddress,
+          authType: meta.authType,
+        },
+        {
+          claimType: claimType as 'first_salary' | 'monthly_salary' | 'royalty',
+          targetId: String(body.targetId || ''),
+          cycleMonth: body.cycleMonth !== undefined ? Number(body.cycleMonth) : undefined,
+          txHash,
+        }
+      );
+      res.status(201).json({ confirmed: true, txHash, claim });
+      return;
+    }
+
+    res.status(400).json({ error: 'Invalid voucher confirmation source.' });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Failed to confirm voucher transaction';
+    console.error('POST /api/vouchers/confirm error:', error);
+    res.status(400).json({ error: msg });
+  }
+});
+
+// Admin-only public status of EIP-712 Voucher Signer configuration
+app.get('/api/admin/voucher-status', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+  res.json(getVoucherSignerInfo());
 });
 
 // Admin-only Master Ledger & Migration Dashboard

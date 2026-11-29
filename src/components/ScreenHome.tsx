@@ -13,6 +13,11 @@ import {
 } from '../types/presale';
 import { DEFAULT_REWARD_CONFIG } from '../data/rewardDefaults';
 import { getActiveWalletProvider } from '../lib/walletProviders';
+import {
+  executeClaimEliteBonusOnChain,
+  LIVE_CONTRACT_DEFAULTS,
+  type UserRouterOnChainState,
+} from '../lib/bscMonitor';
 
 import type { SwapModalTab } from './SwapVaultModal';
 
@@ -22,6 +27,8 @@ interface ScreenHomeProps {
   walletAddress: string;
   connectedWalletName?: string;
   bnbBalance?: number;
+  ubtcOnChainBalance?: number;
+  routerState?: UserRouterOnChainState | null;
   onToggleWallet: () => void;
   sellPlan: SellPlan;
   usdtBalance?: number;
@@ -33,6 +40,7 @@ interface ScreenHomeProps {
   rewardsStatus?: UserRewardsStatus | null;
   rewardConfig?: RewardGlobalConfig;
   globalConfig?: PresaleGlobalConfig;
+  onChainUpdated?: () => void;
   onNavigate: (screen: ScreenId) => void;
   onOpenBuy: () => void;
   onOpenPlan: () => void;
@@ -45,6 +53,8 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
   walletAddress,
   connectedWalletName = '',
   bnbBalance = 0,
+  ubtcOnChainBalance = 0,
+  routerState = null,
   onToggleWallet,
   sellPlan,
   usdtBalance = 0,
@@ -56,6 +66,7 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
   rewardsStatus = null,
   rewardConfig = DEFAULT_REWARD_CONFIG,
   globalConfig,
+  onChainUpdated,
   onNavigate,
   onOpenBuy,
   onOpenPlan,
@@ -63,6 +74,39 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
 }) => {
   const [hideBalance, setHideBalance] = useState(false);
   const [timeIndex, setTimeIndex] = useState(0);
+  const [claimingBonus, setClaimingBonus] = useState(false);
+  const [bonusStatusMsg, setBonusStatusMsg] = useState<{ text: string; isError: boolean } | null>(null);
+
+  const effectiveBonusUBTC = routerState?.loaded
+    ? routerState.lockedBonusUBTC
+    : sellPlan.bonusTokensLocked || 0;
+
+  const handleClaimEliteBonus = async () => {
+    if (!walletConnected) {
+      onToggleWallet();
+      return;
+    }
+    setClaimingBonus(true);
+    setBonusStatusMsg(null);
+    try {
+      const res = await executeClaimEliteBonusOnChain({
+        chainId: globalConfig?.chainId || 56,
+        presaleContract: globalConfig?.presaleContract || LIVE_CONTRACT_DEFAULTS.presaleContract,
+      });
+      setBonusStatusMsg({
+        text: `✓ Claimed ${res.amountUBTC.toLocaleString('en-US')} Elite Bonus uBTC on-chain! Tx: ${res.txHash.slice(0, 12)}…`,
+        isError: false,
+      });
+      onChainUpdated?.();
+    } catch (err) {
+      setBonusStatusMsg({
+        text: err instanceof Error ? err.message : 'Unable to claim Elite Bonus uBTC.',
+        isError: true,
+      });
+    } finally {
+      setClaimingBonus(false);
+    }
+  };
 
   // Greeting by hour
   const [greeting, setGreeting] = useState('Good evening');
@@ -259,7 +303,7 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
                     params: {
                       type: 'ERC20',
                       options: {
-                        address: globalConfig?.ubtcContract || '0x3a9Db88cE8863A29c0f9F2a6D1244E36e1c2E74B',
+                        address: globalConfig?.ubtcContract || LIVE_CONTRACT_DEFAULTS.ubtcContract,
                         symbol: 'uBTC',
                         decimals: 18,
                         image: 'https://cdn-icons-png.flaticon.com/512/2592/2592231.png',
@@ -293,7 +337,10 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
             </span>
             <span aria-hidden="true" className="text-[#1d3a4c]">|</span>
             <span className="text-[#34e0a1]">
-              uBTC: <b className="text-[#34e0a1]">{sellPlan.tokensHeld.toLocaleString('en-US')}</b>
+              uBTC Wallet:{' '}
+              <b className="text-[#34e0a1]">
+                {(walletConnected ? ubtcOnChainBalance : sellPlan.tokensHeld).toLocaleString('en-US')}
+              </b>
             </span>
           </div>
           {onOpenSwapVault && (
@@ -302,7 +349,7 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
               onClick={() => onOpenSwapVault('vault')}
               className="text-[11px] font-semibold text-[#3ddbd0] hover:underline cursor-pointer whitespace-nowrap"
             >
-              Deposit USDT → Mint zUSD 1:1 →
+              BSC Wallet Info →
             </button>
           )}
         </div>
@@ -316,7 +363,7 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
               <span className="text-base sm:text-lg font-black text-white tabular-nums">
                 ${activePhase.price.toFixed(2)}
               </span>
-              <span className="text-xs text-[#3ddbd0] font-semibold">zUSD / USDT</span>
+              <span className="text-xs text-[#3ddbd0] font-semibold">USDT (BEP-20)</span>
             </div>
             <span className="text-[10px] text-[#34e0a1] block mt-0.5">
               Target Listing: $312.50
@@ -324,21 +371,40 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
           </div>
 
           {/* 2. Total uBTC Holdings & Real Value */}
-          <div className="bg-[#081826] p-2.5 rounded-xl border border-[#3ddbd0]/40">
-            <span className="text-[10px] text-[#8fb0b8] block">Your Holdings & Live Dollar Value</span>
-            <div className="flex items-baseline gap-1.5 mt-0.5">
-              <span className="text-base sm:text-lg font-black text-[#3ddbd0] tabular-nums">
-                {sellPlan.tokensHeld.toLocaleString('en-US')} uBTC
-              </span>
-              {(sellPlan.bonusTokensLocked || 0) > 0 && (
-                <span className="text-[11px] font-mono font-bold text-[#ffd700] tabular-nums">
-                  +{sellPlan.bonusTokensLocked?.toLocaleString('en-US')} Bonus
+          <div className="bg-[#081826] p-2.5 rounded-xl border border-[#3ddbd0]/40 flex flex-col justify-between">
+            <div>
+              <span className="text-[10px] text-[#8fb0b8] block">Your Holdings &amp; Live Dollar Value</span>
+              <div className="flex items-baseline gap-1.5 mt-0.5 flex-wrap">
+                <span className="text-base sm:text-lg font-black text-[#3ddbd0] tabular-nums">
+                  {Math.max(sellPlan.tokensHeld, ubtcOnChainBalance).toLocaleString('en-US')} uBTC
                 </span>
-              )}
+                {effectiveBonusUBTC > 0 && (
+                  <span className="text-[11px] font-mono font-bold text-[#ffd700] tabular-nums">
+                    +{effectiveBonusUBTC.toLocaleString('en-US')} Bonus
+                  </span>
+                )}
+              </div>
+              <span className="text-xs font-bold text-[#ffd700] tabular-nums block mt-0.5">
+                ≈ ${(Math.max(sellPlan.tokensHeld, ubtcOnChainBalance) * activePhase.price).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD Value
+              </span>
             </div>
-            <span className="text-xs font-bold text-[#ffd700] tabular-nums block mt-0.5">
-              ≈ ${(sellPlan.tokensHeld * activePhase.price).toLocaleString('en-US', { minimumFractionDigits: 2 })} zUSD Value
-            </span>
+            {effectiveBonusUBTC > 0 && (
+              <div className="mt-1.5 pt-1.5 border-t border-[#1d3a4c]/60 flex items-center justify-between gap-2">
+                <span className="text-[10px] text-[#8fb0b8]">
+                  {routerState?.listingBonusUnlocked ? 'Listing unlocked!' : 'Unlocks at Listing'}
+                </span>
+                {routerState?.listingBonusUnlocked && (
+                  <button
+                    type="button"
+                    disabled={claimingBonus}
+                    onClick={() => void handleClaimEliteBonus()}
+                    className="px-2 py-0.5 rounded-lg bg-[#ffd700] text-[#04202a] text-[10px] font-bold hover:brightness-110 cursor-pointer disabled:opacity-50"
+                  >
+                    {claimingBonus ? 'Claiming…' : 'Claim +3% uBTC'}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* 3. Security Warning Eliminator (Exact-Approval) */}
@@ -353,10 +419,22 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
               </p>
             </div>
             <span className="text-[9px] text-[#3ddbd0] font-mono mt-1 block">
-              EIP-2612 / Permit & Exact Allowance Verified
+              EIP-2612 / Permit &amp; Exact Allowance Verified
             </span>
           </div>
         </div>
+
+        {bonusStatusMsg && (
+          <div
+            className={`text-xs rounded-xl px-3 py-2 border font-mono ${
+              bonusStatusMsg.isError
+                ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                : 'bg-[#34e0a1]/15 border-[#34e0a1]/40 text-[#34e0a1]'
+            }`}
+          >
+            {bonusStatusMsg.text}
+          </div>
+        )}
       </div>
 
       {/* Top Section: Balance Card & Active Phase Card (Side-by-Side on wide screens) */}

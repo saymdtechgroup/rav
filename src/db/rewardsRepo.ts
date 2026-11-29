@@ -360,17 +360,16 @@ export async function getUserRewardsStatusFromSql(uid: string): Promise<UserRewa
   }
 }
 
-export async function claimRewardInSql(
-  userInput: UpsertUserInput,
+export async function validateRewardEligibilityInSql(
+  uid: string,
   payload: {
     claimType: 'first_salary' | 'monthly_salary' | 'royalty' | 'fast_track';
     targetId: string;
     cycleMonth?: number;
   }
-): Promise<RankClaimHistory> {
-  await getOrCreateUser(userInput);
+) {
   const config = await getRewardConfigFromSql();
-  const status = await getUserRewardsStatusFromSql(userInput.uid);
+  const status = await getUserRewardsStatusFromSql(uid);
 
   let referenceKey = '';
   let rankTitle = '';
@@ -473,8 +472,8 @@ export async function claimRewardInSql(
       .filter((c) => c.type === 'royalty')
       .reduce((s, c) => s + c.rewardValueUSD, 0);
     const netClaimable = Number(Math.max(0, accruedUSD - alreadyRoyaltyUSD).toFixed(2));
-    if (netClaimable < 1) {
-      throw new Error('No claimable Global Royalty Pool balance yet ($1 minimum).');
+    if (netClaimable < 10) {
+      throw new Error('Minimum $10.00 USDT required to claim Global Royalty Pool on-chain.');
     }
     const periodKey = new Date().toISOString().slice(0, 7);
     referenceKey = `royalty:${topTier.id}:${periodKey}`;
@@ -484,6 +483,45 @@ export async function claimRewardInSql(
   } else {
     throw new Error('Invalid claim type.');
   }
+
+  const dup = await db
+    .select()
+    .from(rewardClaims)
+    .where(and(eq(rewardClaims.ownerId, uid), eq(rewardClaims.referenceKey, referenceKey)))
+    .limit(1);
+
+  if (dup.length > 0) {
+    throw new Error('This reward cycle or milestone has already been claimed.');
+  }
+
+  return {
+    referenceKey,
+    rankTitle,
+    rewardValueUSD,
+    tokensUBTC,
+    rewardDescription,
+    cycleMonth,
+  };
+}
+
+export async function claimRewardInSql(
+  userInput: UpsertUserInput,
+  payload: {
+    claimType: 'first_salary' | 'monthly_salary' | 'royalty' | 'fast_track';
+    targetId: string;
+    cycleMonth?: number;
+    txHash?: string;
+  }
+): Promise<RankClaimHistory> {
+  await getOrCreateUser(userInput);
+  const {
+    referenceKey,
+    rankTitle,
+    rewardValueUSD,
+    tokensUBTC,
+    rewardDescription,
+    cycleMonth,
+  } = await validateRewardEligibilityInSql(userInput.uid, payload);
 
   return await db.transaction(async (tx) => {
     const dup = await tx
@@ -497,7 +535,10 @@ export async function claimRewardInSql(
     }
 
     const claimId = `rclm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const txHash = `0x${Date.now().toString(16)}${Math.random().toString(16).slice(2, 10)}`;
+    const txHash =
+      payload.txHash && /^0x[a-fA-F0-9]{64}$/.test(payload.txHash.trim())
+        ? payload.txHash.trim()
+        : `0x${Date.now().toString(16)}${Math.random().toString(16).slice(2, 10)}`;
 
     const inserted = await tx
       .insert(rewardClaims)

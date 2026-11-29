@@ -1,17 +1,28 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { PHASES, SellPlan } from '../types/presale';
+import { executeLockSellPlanOnChain, LIVE_CONTRACT_DEFAULTS } from '../lib/bscMonitor';
 
 interface SellPlanModalProps {
   isOpen: boolean;
   onClose: () => void;
   plan: SellPlan;
-  onSavePlan: (updatedPlan: SellPlan) => void;
+  chainId?: number;
+  walletConnected?: boolean;
+  ubtcContract?: string;
+  presaleContract?: string;
+  onConnectWallet?: () => void;
+  onSavePlan: (updatedPlan: SellPlan, lockTxHash?: string) => void;
 }
 
 export const SellPlanModal: React.FC<SellPlanModalProps> = ({
   isOpen,
   onClose,
   plan,
+  chainId = 56,
+  walletConnected = false,
+  ubtcContract = LIVE_CONTRACT_DEFAULTS.ubtcContract,
+  presaleContract = LIVE_CONTRACT_DEFAULTS.presaleContract,
+  onConnectWallet,
   onSavePlan,
 }) => {
   const [tokensHeld, setTokensHeld] = useState(plan.tokensHeld.toString());
@@ -26,6 +37,7 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
   const [sellListing, setSellListing] = useState((plan.sellListing ?? 0).toString());
   const [listingPrice, setListingPrice] = useState(plan.listingPrice >= 100 && plan.listingPrice !== 5000 ? plan.listingPrice : 312.5);
   const [confirmFinalLock, setConfirmFinalLock] = useState(false);
+  const [isLocking, setIsLocking] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ text: string; isError: boolean } | null>(null);
 
   const isLocked = Boolean(plan.planLocked);
@@ -169,10 +181,19 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
     if (phaseIdx >= 3) setSellP4('0');
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (isLocked) {
       setStatusMsg({
         text: '🔒 Your Sell Plan is already locked and cannot be edited again.',
+        isError: true,
+      });
+      return;
+    }
+
+    if (!walletConnected) {
+      onConnectWallet?.();
+      setStatusMsg({
+        text: 'Please connect your Web3 wallet first to sign the on-chain Escrow Lock.',
         isError: true,
       });
       return;
@@ -202,30 +223,73 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
       return;
     }
 
-    const updated: SellPlan = {
-      ...plan,
-      tokensHeld: nHeld,
-      buyPrice: nBuyPrice,
-      boughtPhase,
-      sellLive: nLive,
-      sellPhase2: boughtPhase < 1 ? nP2 : 0,
-      sellPhase3: boughtPhase < 2 ? nP3 : 0,
-      sellPhase4: boughtPhase < 3 ? nP4 : 0,
-      sellListing: nList,
-      listingPrice,
-      planLocked: true,
-      planLockedAt: new Date().toISOString(),
-    };
+    const q1 = Math.max(0, Math.floor(nLive));
+    const q2 = boughtPhase < 1 ? Math.max(0, Math.floor(nP2)) : 0;
+    const q3 = boughtPhase < 2 ? Math.max(0, Math.floor(nP3)) : 0;
+    const q4 = boughtPhase < 3 ? Math.max(0, Math.floor(nP4)) : 0;
+    const totalEscrow = q1 + q2 + q3 + q4;
 
-    onSavePlan(updated);
+    if (totalEscrow <= 0) {
+      setStatusMsg({
+        text: 'Allocate at least 1 uBTC into Phase 1–4 to queue an on-chain FIFO Sell Order.',
+        isError: true,
+      });
+      return;
+    }
+
+    setIsLocking(true);
     setStatusMsg({
-      text: '🔒 Sell Plan permanently locked and saved! Allocations can no longer be edited across any phase.',
+      text: `Step 1/2: Authorizing ${totalEscrow.toLocaleString('en-US')} uBTC for Router Escrow…`,
       isError: false,
     });
-    setTimeout(() => {
-      setStatusMsg(null);
-      onClose();
-    }, 1500);
+
+    try {
+      const lockRes = await executeLockSellPlanOnChain({
+        chainId,
+        ubtcContract,
+        presaleContract,
+        phase1Amount: q1,
+        phase2Amount: q2,
+        phase3Amount: q3,
+        phase4Amount: q4,
+        onProgress: (msg) => setStatusMsg({ text: msg, isError: false }),
+      });
+
+      const updated: SellPlan = {
+        ...plan,
+        tokensHeld: nHeld,
+        buyPrice: nBuyPrice,
+        boughtPhase,
+        sellLive: q1,
+        sellPhase2: q2,
+        sellPhase3: q3,
+        sellPhase4: q4,
+        sellListing: Math.max(0, Math.floor(nList)),
+        listingPrice,
+        planLocked: true,
+        planLockedAt: new Date().toISOString(),
+      };
+
+      onSavePlan(updated, lockRes.txHash);
+      const serialSummary = Object.entries(lockRes.serialsByPhase)
+        .map(([p, s]) => `P${Number(p) + 1}:#${s}`)
+        .join(' ');
+      setStatusMsg({
+        text: `🔒 Locked On-Chain (${serialSummary || 'Queued'}) · Tx: ${lockRes.txHash.slice(0, 12)}…`,
+        isError: false,
+      });
+      setTimeout(() => {
+        setStatusMsg(null);
+        onClose();
+      }, 2200);
+    } catch (err) {
+      setStatusMsg({
+        text: err instanceof Error ? err.message : 'On-chain escrow lock failed.',
+        isError: true,
+      });
+    } finally {
+      setIsLocking(false);
+    }
   };
 
   const handleReset = () => {
@@ -764,18 +828,19 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
           <div className="flex gap-2">
             <button
               type="button"
-              disabled={isLiveAboveMax || remaining < 0 || !confirmFinalLock}
-              onClick={handleSave}
+              disabled={isLocking || isLiveAboveMax || remaining < 0 || !confirmFinalLock}
+              onClick={() => void handleSave()}
               className={`btn flex-1 bg-[#0b7f86] hover:brightness-110 active:scale-[0.99] text-white rounded-xl py-3 font-semibold text-sm transition-all shadow-md cursor-pointer ${
-                isLiveAboveMax || remaining < 0 || !confirmFinalLock ? 'opacity-40 cursor-not-allowed' : ''
+                isLocking || isLiveAboveMax || remaining < 0 || !confirmFinalLock ? 'opacity-40 cursor-not-allowed' : ''
               }`}
             >
-              🔒 Confirm & Lock Plan
+              {isLocking ? 'Locking Escrow On-Chain…' : '🔒 Confirm & Lock Plan On-Chain'}
             </button>
             <button
               type="button"
+              disabled={isLocking}
               onClick={handleReset}
-              className="btn ghost bg-[#173246] hover:bg-[#1d3a4c] active:scale-[0.99] text-[#8fb0b8] hover:text-white rounded-xl py-3 px-4 font-semibold text-xs transition-all cursor-pointer"
+              className="btn ghost bg-[#173246] hover:bg-[#1d3a4c] active:scale-[0.99] text-[#8fb0b8] hover:text-white rounded-xl py-3 px-4 font-semibold text-xs transition-all cursor-pointer disabled:opacity-40"
             >
               Reset
             </button>

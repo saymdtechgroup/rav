@@ -29,7 +29,7 @@ export const SwapVaultModal: React.FC<SwapVaultModalProps> = ({
   onSwapVault,
   onProceedToBuyUBTC,
 }) => {
-  const [activeTab, setActiveTab] = useState<SwapModalTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<SwapModalTab>(initialTab === 'wallet' ? 'wallet' : 'wallet');
   const [direction, setDirection] = useState<'usdt_to_zusd' | 'zusd_to_usdt'>('usdt_to_zusd');
   const [amountInput, setAmountInput] = useState('100');
   const [statusMsg, setStatusMsg] = useState<{ text: string; isError: boolean } | null>(null);
@@ -48,32 +48,9 @@ export const SwapVaultModal: React.FC<SwapVaultModalProps> = ({
   const maxSourceBalance = direction === 'usdt_to_zusd' ? usdtBalance : zusdBalance;
 
   const handleExecuteSwap = () => {
-    if (!walletConnected) {
-      onConnectWallet();
-      return;
-    }
-    if (parsedAmount <= 0) {
-      setStatusMsg({ text: 'Please enter a valid amount greater than 0.', isError: true });
-      return;
-    }
-    if (parsedAmount > maxSourceBalance) {
-      setStatusMsg({
-        text:
-          direction === 'usdt_to_zusd'
-            ? `Insufficient USDT balance (${usdtBalance.toLocaleString('en-US')} USDT).`
-            : `Insufficient zUSD balance (${zusdBalance.toLocaleString('en-US')} zUSD).`,
-        isError: true,
-      });
-      return;
-    }
-
-    onSwapVault(direction, parsedAmount);
     setStatusMsg({
-      text:
-        direction === 'usdt_to_zusd'
-          ? `✓ ${parsedAmount.toLocaleString('en-US')} USDT locked in reserve and ${parsedAmount.toLocaleString('en-US')} zUSD minted to your wallet!`
-          : `✓ ${parsedAmount.toLocaleString('en-US')} zUSD burned and ${parsedAmount.toLocaleString('en-US')} USDT returned to your wallet!`,
-      isError: false,
+      text: 'zUSD Vault contract is optional and not yet active on BSC Mainnet. Live presale purchases settle directly in BEP-20 USDT.',
+      isError: true,
     });
   };
 
@@ -309,13 +286,9 @@ export const SwapVaultModal: React.FC<SwapVaultModalProps> = ({
             <button
               type="button"
               onClick={handleExecuteSwap}
-              className="w-full bg-[#0b7f86] hover:brightness-110 active:scale-[0.99] text-white rounded-2xl py-3.5 font-bold text-sm transition-all shadow-lg shadow-[#0b7f86]/30 cursor-pointer"
+              className="w-full bg-[#173246] border border-[#1d3a4c] text-[#8fb0b8] rounded-2xl py-3.5 font-bold text-xs transition-all cursor-pointer"
             >
-              {!walletConnected
-                ? 'Connect Wallet First'
-                : direction === 'usdt_to_zusd'
-                ? `Mint ${parsedAmount.toLocaleString('en-US')} zUSD (1:1 USDT)`
-                : `Redeem ${parsedAmount.toLocaleString('en-US')} USDT`}
+              zUSD Vault Optional (Use BEP-20 USDT Directly)
             </button>
 
             <button
@@ -324,9 +297,9 @@ export const SwapVaultModal: React.FC<SwapVaultModalProps> = ({
                 onClose();
                 onProceedToBuyUBTC();
               }}
-              className="w-full bg-[#173246] hover:bg-[#1d3a4c] border border-[#3ddbd0]/40 text-[#3ddbd0] rounded-2xl py-2.5 font-semibold text-xs transition-all cursor-pointer"
+              className="w-full bg-[#0b7f86] hover:brightness-110 text-white rounded-2xl py-3 font-semibold text-xs transition-all shadow-lg shadow-[#0b7f86]/30 cursor-pointer"
             >
-              Swap zUSD → uBTC & Send to Trust Wallet →
+              Buy uBTC Directly with BEP-20 USDT →
             </button>
           </div>
         )}

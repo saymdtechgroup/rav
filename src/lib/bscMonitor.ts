@@ -716,25 +716,63 @@ export async function fetchRouterMlmRules(params: {
   }
 }
 
-export async function executeRouterMlmTx(params: {
-  chainId: number;
-  presaleContract: string;
-  mlmEnabled: boolean;
-  minBuyUSD: number;
-  minSelfInvestUSD: number;
-  l1Percent: number;
-  onFullVolume: boolean;
-}): Promise<string> {
+export const LIVE_CONTRACT_DEFAULTS = {
+  ubtcContract: '0x773bbAcbD4cfee6Bde38944669Bd0af748E211B8',
+  presaleContract: '0xC9fb32FCF23a99da0049BD2f7DeE79d31a490112',
+  usdtContract: '0x55d398326f99059fF775485246999027B3197955',
+} as const;
+
+export const ERC20_TX_ABI = [
+  'function decimals() view returns (uint8)',
+  'function balanceOf(address owner) view returns (uint256)',
+  'function allowance(address owner, address spender) view returns (uint256)',
+  'function approve(address spender, uint256 amount) external returns (bool)',
+];
+
+export const ROUTER_FULL_ABI = [
+  'function currentPhase() view returns (uint8)',
+  'function listingBonusUnlocked() view returns (bool)',
+  'function depositWallet() view returns (address)',
+  'function withdrawalWallet() view returns (address)',
+  'function voucherSigner() view returns (address)',
+  'function usdtDecimals() view returns (uint8)',
+  'function userHeldUBTC(address user) view returns (uint256)',
+  'function lockedBonusUBTC(address user) view returns (uint256)',
+  'function hasLockedSellPlan(address user) view returns (bool)',
+  'function claimableUSDT(address user) view returns (uint256)',
+  'function userQueuedUBTC(address user, uint8 phase) view returns (uint256)',
+  'function getUserQueueStatus(address user, uint8 phase) view returns (uint256 serialNumber, uint256 headSerialNumber, uint256 tokensAhead, uint256 remainingInOrder, uint256 initialInOrder)',
+  'function buyWithUSDT(uint256 usdtAmount, address directSeller, address referrer) external',
+  'function lockAndQueueSellPlan(uint256 phase1Amount, uint256 phase2Amount, uint256 phase3Amount, uint256 phase4Amount) external',
+  'function withdrawEarnedUSDT() external',
+  'function withdrawWithVoucher(uint256 grossAmount, uint256 nonce, uint256 deadline, bytes signature) external',
+  'function claimEliteBonusUBTC() external',
+  'function reclaimUnfilledAfterListing() external',
+  'function advancePhase() external',
+  'function unlockListingBonus() external',
+  'function setDepositWallet(address newDepositWallet) external',
+  'function setWithdrawalWallet(address newWithdrawalWallet) external',
+  'function setVoucherSigner(address newSigner) external',
+  'event PurchasedDirectUSDT(address indexed buyer, uint8 indexed phase, uint256 usdtPaid, uint256 ubtcDeliveredToWallet, uint256 eliteBonusLockedUBTC, uint256 depositWalletReceivedUSDT)',
+  'event QueuedForSale(address indexed seller, uint8 indexed phase, uint256 indexed serialNumber, uint256 amountUBTC)',
+  'event FIFOOrderFilled(address indexed seller, address indexed buyer, uint8 indexed phase, uint256 serialNumber, uint256 tokensSold, uint256 sellerNetPayoutUSDT, uint256 sponsorRoyaltyUSDT, uint256 communityPoolAddedUSDT)',
+  'event DirectSellerSettled(address indexed seller, address indexed buyer, uint8 indexed phase, uint256 serialNumber, uint256 sellerTokensSold, uint256 sellerNetPayoutUSDT, uint256 sponsorRoyaltyUSDT, uint256 communityPoolAddedUSDT)',
+  'event ReferralCredited(address indexed referrer, address indexed buyer, uint256 commissionBasisUSDT, uint256 commissionUSDT)',
+  'event ProceedsWithdrawn(address indexed user, uint256 grossUSDT, uint256 feeToDepositUSDT, uint256 netFromWithdrawalUSDT)',
+  'event VoucherWithdrawn(address indexed user, uint256 indexed nonce, uint256 grossUSDT, uint256 feeToDepositUSDT, uint256 netFromWithdrawalUSDT)',
+  'event EliteBonusClaimed(address indexed user, uint256 amountUBTC)',
+  'event UnfilledEscrowReclaimed(address indexed seller, uint256 totalReclaimedUBTC)',
+];
+
+const routerFullIface = new Interface(ROUTER_FULL_ABI);
+
+async function getConnectedEthersSigner(chainId: number) {
   const eth = getActiveWalletProvider();
-
   if (!eth) {
-    throw new Error('Please connect your Web3 wallet first.');
-  }
-  if (!isValidEvmAddress(params.presaleContract)) {
-    throw new Error('Please save a valid Presale Router contract address first.');
+    throw new Error('Please connect your Web3 wallet first (MetaMask, Trust Wallet, OKX, Binance, etc.).');
   }
 
-  const targetChainId = params.chainId === 97 ? 97 : 56;
+  const targetChainId = chainId === 97 ? 97 : 56;
   const targetHex = targetChainId === 97 ? '0x61' : '0x38';
 
   try {
@@ -747,11 +785,61 @@ export async function executeRouterMlmTx(params: {
     if (code === 4001) {
       throw new Error('Network switch cancelled by user.');
     }
+    if (code === 4902 && targetChainId === 56) {
+      await eth.request({
+        method: 'wallet_addEthereumChain',
+        params: [
+          {
+            chainId: '0x38',
+            chainName: 'BNB Smart Chain Mainnet',
+            nativeCurrency: { name: 'BNB', symbol: 'BNB', decimals: 18 },
+            rpcUrls: ['https://bsc-dataseed.binance.org/'],
+            blockExplorerUrls: ['https://bscscan.com'],
+          },
+        ],
+      });
+    }
   }
 
   const provider = new BrowserProvider(eth as unknown as Eip1193Provider);
   await provider.send('eth_requestAccounts', []);
   const signer = await provider.getSigner();
+  const address = await signer.getAddress();
+  return { provider, signer, address, chainId: targetChainId };
+}
+
+function toRawUnits(amount: number, decimals: number): bigint {
+  const safeDec = Math.max(0, Math.min(18, decimals));
+  const fixedStr = Number(amount).toFixed(Math.min(6, safeDec));
+  const [wholePart = '0', fracPart = ''] = fixedStr.split('.');
+  const paddedFrac = fracPart.padEnd(safeDec, '0').slice(0, safeDec);
+  return BigInt(wholePart || '0') * (BigInt(10) ** BigInt(safeDec)) + BigInt(paddedFrac || '0');
+}
+
+function extractReadableEvmError(err: unknown, fallback: string): string {
+  if (!err) return fallback;
+  const anyErr = err as { shortMessage?: string; reason?: string; message?: string; info?: { error?: { message?: string } } };
+  const msg = anyErr.reason || anyErr.shortMessage || anyErr.info?.error?.message || anyErr.message || fallback;
+  if (msg.toLowerCase().includes('user rejected') || msg.toLowerCase().includes('user denied')) {
+    return 'Transaction cancelled in wallet.';
+  }
+  return msg;
+}
+
+export async function executeRouterMlmTx(params: {
+  chainId: number;
+  presaleContract: string;
+  mlmEnabled: boolean;
+  minBuyUSD: number;
+  minSelfInvestUSD: number;
+  l1Percent: number;
+  onFullVolume: boolean;
+}): Promise<string> {
+  if (!isValidEvmAddress(params.presaleContract)) {
+    throw new Error('Please save a valid Presale Router contract address first.');
+  }
+
+  const { signer } = await getConnectedEthersSigner(params.chainId);
   const contract = new Contract(params.presaleContract.trim(), ROUTER_TRACKER_ABI, signer);
 
   const toWei = (usd: number) => BigInt(Math.max(0, Math.round(usd * 100))) * BigInt('10000000000000000');
@@ -767,5 +855,515 @@ export async function executeRouterMlmTx(params: {
   await tx.wait(1);
   return String(tx.hash);
 }
+
+export interface OnChainBuyResult {
+  txHash: string;
+  approvalTxHash?: string;
+  buyerAddress: string;
+  phase: number;
+  usdtPaid: number;
+  ubtcDelivered: number;
+  eliteBonusLocked: number;
+  depositReceivedUSDT: number;
+  sellerTokensSold: number;
+  sellerNetPayoutUSD: number;
+  referralCreditedUSD: number;
+}
+
+export async function executeBuyWithUSDTOnChain(params: {
+  chainId: number;
+  usdtContract: string;
+  presaleContract: string;
+  usdtAmountUSD: number;
+  directSeller?: string;
+  referrer?: string;
+  onProgress?: (msg: string) => void;
+}): Promise<OnChainBuyResult> {
+  if (!isValidEvmAddress(params.presaleContract)) {
+    throw new Error('Presale Router contract address is not configured.');
+  }
+  if (!isValidEvmAddress(params.usdtContract)) {
+    throw new Error('USDT contract address is not configured.');
+  }
+  if (!Number.isFinite(params.usdtAmountUSD) || params.usdtAmountUSD <= 0) {
+    throw new Error('Enter a valid USDT amount greater than 0.');
+  }
+
+  const { signer, address, chainId } = await getConnectedEthersSigner(params.chainId);
+  const routerAddr = params.presaleContract.trim();
+  const usdtAddr = params.usdtContract.trim();
+  const zeroAddr = '0x0000000000000000000000000000000000000000';
+
+  const cleanDirectSeller =
+    params.directSeller && isValidEvmAddress(params.directSeller) && params.directSeller.toLowerCase() !== address.toLowerCase()
+      ? params.directSeller.trim()
+      : zeroAddr;
+  const cleanReferrer =
+    params.referrer && isValidEvmAddress(params.referrer) && params.referrer.toLowerCase() !== address.toLowerCase()
+      ? params.referrer.trim()
+      : zeroAddr;
+
+  const usdtDec = await callErc20Decimals(chainId, usdtAddr, 18);
+  const exactRaw = toRawUnits(params.usdtAmountUSD, usdtDec);
+  if (exactRaw <= BigInt(0)) {
+    throw new Error('Purchase amount is too small.');
+  }
+
+  const [balRaw, allowRaw] = await Promise.all([
+    callErc20Balance(chainId, usdtAddr, address),
+    callErc20Allowance(chainId, usdtAddr, address, routerAddr),
+  ]);
+
+  if (balRaw < exactRaw) {
+    const humanBal = formatBigIntUnits(balRaw, usdtDec, 2);
+    throw new Error(`Insufficient BEP-20 USDT balance in wallet ($${humanBal.toFixed(2)} available).`);
+  }
+
+  const usdtContract = new Contract(usdtAddr, ERC20_TX_ABI, signer);
+  const routerContract = new Contract(routerAddr, ROUTER_FULL_ABI, signer);
+
+  let approvalTxHash: string | undefined;
+  try {
+    if (allowRaw < exactRaw) {
+      params.onProgress?.(`Step 1/2: Confirm exact ${params.usdtAmountUSD} USDT approval in your wallet…`);
+      const approveTx = await usdtContract.approve(routerAddr, exactRaw);
+      approvalTxHash = String(approveTx.hash);
+      await approveTx.wait(1);
+    }
+
+    params.onProgress?.('Step 2/2: Confirm Buy uBTC transaction in your wallet…');
+    const buyTx = await routerContract.buyWithUSDT(exactRaw, cleanDirectSeller, cleanReferrer);
+    const receipt = await buyTx.wait(1);
+    const txHash = String(buyTx.hash);
+
+    let phase = 0;
+    let usdtPaid = params.usdtAmountUSD;
+    let ubtcDelivered = 0;
+    let eliteBonusLocked = 0;
+    let depositReceivedUSDT = 0;
+    let sellerTokensSold = 0;
+    let sellerNetPayoutUSD = 0;
+    let referralCreditedUSD = 0;
+
+    for (const log of receipt?.logs || []) {
+      if (String(log.address || '').toLowerCase() !== routerAddr.toLowerCase()) continue;
+      try {
+        const parsed = routerFullIface.parseLog({ topics: [...log.topics], data: log.data });
+        if (!parsed) continue;
+        if (parsed.name === 'PurchasedDirectUSDT') {
+          phase = Number(parsed.args[1]);
+          usdtPaid = formatBigIntUnits(BigInt(parsed.args[2]), usdtDec, 2);
+          ubtcDelivered = formatBigIntUnits(BigInt(parsed.args[3]), 18, 4);
+          eliteBonusLocked = formatBigIntUnits(BigInt(parsed.args[4]), 18, 4);
+          depositReceivedUSDT = formatBigIntUnits(BigInt(parsed.args[5]), usdtDec, 2);
+        } else if (parsed.name === 'DirectSellerSettled' || parsed.name === 'FIFOOrderFilled') {
+          sellerTokensSold += formatBigIntUnits(BigInt(parsed.args[4]), 18, 4);
+          sellerNetPayoutUSD += formatBigIntUnits(BigInt(parsed.args[5]), usdtDec, 2);
+        } else if (parsed.name === 'ReferralCredited') {
+          referralCreditedUSD += formatBigIntUnits(BigInt(parsed.args[3]), usdtDec, 2);
+        }
+      } catch {
+        // ignore unrelated logs
+      }
+    }
+
+    return {
+      txHash,
+      approvalTxHash,
+      buyerAddress: address,
+      phase,
+      usdtPaid,
+      ubtcDelivered,
+      eliteBonusLocked,
+      depositReceivedUSDT,
+      sellerTokensSold,
+      sellerNetPayoutUSD,
+      referralCreditedUSD,
+    };
+  } catch (err) {
+    throw new Error(extractReadableEvmError(err, 'On-chain purchase failed.'));
+  }
+}
+
+export interface OnChainLockResult {
+  txHash: string;
+  approvalTxHash?: string;
+  sellerAddress: string;
+  serialsByPhase: Record<number, number>;
+}
+
+export async function executeLockSellPlanOnChain(params: {
+  chainId: number;
+  ubtcContract: string;
+  presaleContract: string;
+  phase1Amount: number;
+  phase2Amount: number;
+  phase3Amount: number;
+  phase4Amount: number;
+  onProgress?: (msg: string) => void;
+}): Promise<OnChainLockResult> {
+  if (!isValidEvmAddress(params.presaleContract) || !isValidEvmAddress(params.ubtcContract)) {
+    throw new Error('uBTC or Presale Router contract address is missing.');
+  }
+
+  const { signer, address, chainId } = await getConnectedEthersSigner(params.chainId);
+  const routerAddr = params.presaleContract.trim();
+  const ubtcAddr = params.ubtcContract.trim();
+
+  const p1 = Math.max(0, Math.floor(params.phase1Amount));
+  const p2 = Math.max(0, Math.floor(params.phase2Amount));
+  const p3 = Math.max(0, Math.floor(params.phase3Amount));
+  const p4 = Math.max(0, Math.floor(params.phase4Amount));
+  const totalWhole = p1 + p2 + p3 + p4;
+  if (totalWhole <= 0) {
+    throw new Error('Allocate at least 1 uBTC into Phase 1–4 before locking escrow on-chain.');
+  }
+
+  const p1Raw = toRawUnits(p1, 18);
+  const p2Raw = toRawUnits(p2, 18);
+  const p3Raw = toRawUnits(p3, 18);
+  const p4Raw = toRawUnits(p4, 18);
+  const totalRaw = p1Raw + p2Raw + p3Raw + p4Raw;
+
+  const [ubtcBalRaw, ubtcAllowRaw] = await Promise.all([
+    callErc20Balance(chainId, ubtcAddr, address),
+    callErc20Allowance(chainId, ubtcAddr, address, routerAddr),
+  ]);
+
+  if (ubtcBalRaw < totalRaw) {
+    const humanBal = formatBigIntUnits(ubtcBalRaw, 18, 2);
+    throw new Error(`Insufficient uBTC in wallet (${humanBal.toLocaleString('en-US')} uBTC found, ${totalWhole.toLocaleString('en-US')} needed).`);
+  }
+
+  const ubtcContract = new Contract(ubtcAddr, ERC20_TX_ABI, signer);
+  const routerContract = new Contract(routerAddr, ROUTER_FULL_ABI, signer);
+
+  let approvalTxHash: string | undefined;
+  try {
+    if (ubtcAllowRaw < totalRaw) {
+      params.onProgress?.(`Step 1/2: Approve ${totalWhole.toLocaleString('en-US')} uBTC for Presale Escrow…`);
+      const appTx = await ubtcContract.approve(routerAddr, totalRaw);
+      approvalTxHash = String(appTx.hash);
+      await appTx.wait(1);
+    }
+
+    params.onProgress?.('Step 2/2: Confirm irreversible Sell Plan Escrow Lock in wallet…');
+    const lockTx = await routerContract.lockAndQueueSellPlan(p1Raw, p2Raw, p3Raw, p4Raw);
+    const receipt = await lockTx.wait(1);
+    const serialsByPhase: Record<number, number> = {};
+
+    for (const log of receipt?.logs || []) {
+      if (String(log.address || '').toLowerCase() !== routerAddr.toLowerCase()) continue;
+      try {
+        const parsed = routerFullIface.parseLog({ topics: [...log.topics], data: log.data });
+        if (parsed?.name === 'QueuedForSale') {
+          serialsByPhase[Number(parsed.args[1])] = Number(parsed.args[2]);
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    return {
+      txHash: String(lockTx.hash),
+      approvalTxHash,
+      sellerAddress: address,
+      serialsByPhase,
+    };
+  } catch (err) {
+    throw new Error(extractReadableEvmError(err, 'Failed to lock sell plan on-chain.'));
+  }
+}
+
+export interface UserPhaseQueueStatus {
+  phase: number;
+  serialNumber: number;
+  headSerialNumber: number;
+  tokensAhead: number;
+  remainingInOrder: number;
+  initialInOrder: number;
+}
+
+export interface UserRouterOnChainState {
+  loaded: boolean;
+  currentPhase: number;
+  listingBonusUnlocked: boolean;
+  userHeldUBTC: number;
+  lockedBonusUBTC: number;
+  hasLockedSellPlan: boolean;
+  claimableUSDT: number;
+  phases: UserPhaseQueueStatus[];
+}
+
+export async function fetchUserRouterState(params: {
+  chainId: number;
+  presaleContract: string;
+  usdtContract: string;
+  walletAddress: string;
+}): Promise<UserRouterOnChainState> {
+  const empty: UserRouterOnChainState = {
+    loaded: false,
+    currentPhase: 0,
+    listingBonusUnlocked: false,
+    userHeldUBTC: 0,
+    lockedBonusUBTC: 0,
+    hasLockedSellPlan: false,
+    claimableUSDT: 0,
+    phases: [],
+  };
+
+  if (!isValidEvmAddress(params.presaleContract) || !isValidEvmAddress(params.walletAddress)) {
+    return empty;
+  }
+
+  const activeChainId = params.chainId === 97 ? 97 : 56;
+  const routerAddr = params.presaleContract.trim();
+  const userAddr = params.walletAddress.trim();
+
+  const callView = async (fnName: string, args: unknown[] = []) => {
+    const data = routerFullIface.encodeFunctionData(fnName, args);
+    const { result } = await rpcCallWithFallback(activeChainId, 'eth_call', [
+      { to: routerAddr, data },
+      'latest',
+    ]);
+    return routerFullIface.decodeFunctionResult(fnName, result);
+  };
+
+  try {
+    const usdtDec = isValidEvmAddress(params.usdtContract)
+      ? await callErc20Decimals(activeChainId, params.usdtContract, 18)
+      : 18;
+
+    const [curPhaseRes, bonusUnlockedRes, heldRes, lockedBonusRes, hasLockedRes, claimableRes, ...phaseRes] =
+      await Promise.all([
+        callView('currentPhase'),
+        callView('listingBonusUnlocked'),
+        callView('userHeldUBTC', [userAddr]),
+        callView('lockedBonusUBTC', [userAddr]),
+        callView('hasLockedSellPlan', [userAddr]),
+        callView('claimableUSDT', [userAddr]),
+        ...[0, 1, 2, 3].map((p) => callView('getUserQueueStatus', [userAddr, p])),
+      ]);
+
+    const phases: UserPhaseQueueStatus[] = phaseRes.map((dec, idx) => ({
+      phase: idx,
+      serialNumber: Number(dec[0] || 0),
+      headSerialNumber: Number(dec[1] || 0),
+      tokensAhead: formatBigIntUnits(BigInt(dec[2] || 0), 18, 2),
+      remainingInOrder: formatBigIntUnits(BigInt(dec[3] || 0), 18, 2),
+      initialInOrder: formatBigIntUnits(BigInt(dec[4] || 0), 18, 2),
+    }));
+
+    return {
+      loaded: true,
+      currentPhase: Number(curPhaseRes[0] || 0),
+      listingBonusUnlocked: Boolean(bonusUnlockedRes[0]),
+      userHeldUBTC: formatBigIntUnits(BigInt(heldRes[0] || 0), 18, 2),
+      lockedBonusUBTC: formatBigIntUnits(BigInt(lockedBonusRes[0] || 0), 18, 2),
+      hasLockedSellPlan: Boolean(hasLockedRes[0]),
+      claimableUSDT: formatBigIntUnits(BigInt(claimableRes[0] || 0), usdtDec, 2),
+      phases,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export async function executeWithdrawEarnedUSDTOnChain(params: {
+  chainId: number;
+  presaleContract: string;
+  usdtContract: string;
+}): Promise<{ txHash: string; grossUSDT: number; feeUSDT: number; netUSDT: number }> {
+  if (!isValidEvmAddress(params.presaleContract)) {
+    throw new Error('Presale Router contract address is not configured.');
+  }
+  const { signer, chainId } = await getConnectedEthersSigner(params.chainId);
+  const routerAddr = params.presaleContract.trim();
+  const usdtDec = isValidEvmAddress(params.usdtContract)
+    ? await callErc20Decimals(chainId, params.usdtContract, 18)
+    : 18;
+
+  const routerContract = new Contract(routerAddr, ROUTER_FULL_ABI, signer);
+  try {
+    const tx = await routerContract.withdrawEarnedUSDT();
+    const receipt = await tx.wait(1);
+    let grossUSDT = 0;
+    let feeUSDT = 0;
+    let netUSDT = 0;
+    for (const log of receipt?.logs || []) {
+      if (String(log.address || '').toLowerCase() !== routerAddr.toLowerCase()) continue;
+      try {
+        const parsed = routerFullIface.parseLog({ topics: [...log.topics], data: log.data });
+        if (parsed?.name === 'ProceedsWithdrawn') {
+          grossUSDT = formatBigIntUnits(BigInt(parsed.args[1]), usdtDec, 2);
+          feeUSDT = formatBigIntUnits(BigInt(parsed.args[2]), usdtDec, 2);
+          netUSDT = formatBigIntUnits(BigInt(parsed.args[3]), usdtDec, 2);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return { txHash: String(tx.hash), grossUSDT, feeUSDT, netUSDT };
+  } catch (err) {
+    throw new Error(extractReadableEvmError(err, 'On-chain USDT withdrawal failed.'));
+  }
+}
+
+export async function executeWithdrawWithVoucherOnChain(params: {
+  chainId: number;
+  presaleContract: string;
+  usdtContract: string;
+  grossAmountRaw: string;
+  nonce: string;
+  deadline: number;
+  signature: string;
+}): Promise<{ txHash: string; grossUSDT: number; feeUSDT: number; netUSDT: number }> {
+  if (!isValidEvmAddress(params.presaleContract)) {
+    throw new Error('Presale Router contract address is not configured.');
+  }
+  const { signer, chainId } = await getConnectedEthersSigner(params.chainId);
+  const routerAddr = params.presaleContract.trim();
+  const usdtDec = isValidEvmAddress(params.usdtContract)
+    ? await callErc20Decimals(chainId, params.usdtContract, 18)
+    : 18;
+
+  const routerContract = new Contract(routerAddr, ROUTER_FULL_ABI, signer);
+  try {
+    const tx = await routerContract.withdrawWithVoucher(
+      BigInt(params.grossAmountRaw),
+      BigInt(params.nonce),
+      BigInt(params.deadline),
+      params.signature
+    );
+    const receipt = await tx.wait(1);
+    let grossUSDT = 0;
+    let feeUSDT = 0;
+    let netUSDT = 0;
+    for (const log of receipt?.logs || []) {
+      if (String(log.address || '').toLowerCase() !== routerAddr.toLowerCase()) continue;
+      try {
+        const parsed = routerFullIface.parseLog({ topics: [...log.topics], data: log.data });
+        if (parsed?.name === 'VoucherWithdrawn') {
+          grossUSDT = formatBigIntUnits(BigInt(parsed.args[2]), usdtDec, 2);
+          feeUSDT = formatBigIntUnits(BigInt(parsed.args[3]), usdtDec, 2);
+          netUSDT = formatBigIntUnits(BigInt(parsed.args[4]), usdtDec, 2);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return { txHash: String(tx.hash), grossUSDT, feeUSDT, netUSDT };
+  } catch (err) {
+    throw new Error(extractReadableEvmError(err, 'Voucher withdrawal transaction failed.'));
+  }
+}
+
+export async function executeClaimEliteBonusOnChain(params: {
+  chainId: number;
+  presaleContract: string;
+}): Promise<{ txHash: string; amountUBTC: number }> {
+  if (!isValidEvmAddress(params.presaleContract)) {
+    throw new Error('Presale Router contract address is not configured.');
+  }
+  const { signer } = await getConnectedEthersSigner(params.chainId);
+  const routerAddr = params.presaleContract.trim();
+  const routerContract = new Contract(routerAddr, ROUTER_FULL_ABI, signer);
+  try {
+    const tx = await routerContract.claimEliteBonusUBTC();
+    const receipt = await tx.wait(1);
+    let amountUBTC = 0;
+    for (const log of receipt?.logs || []) {
+      if (String(log.address || '').toLowerCase() !== routerAddr.toLowerCase()) continue;
+      try {
+        const parsed = routerFullIface.parseLog({ topics: [...log.topics], data: log.data });
+        if (parsed?.name === 'EliteBonusClaimed') {
+          amountUBTC = formatBigIntUnits(BigInt(parsed.args[1]), 18, 4);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return { txHash: String(tx.hash), amountUBTC };
+  } catch (err) {
+    throw new Error(extractReadableEvmError(err, 'Failed to claim Elite +3% Bonus uBTC.'));
+  }
+}
+
+export async function executeReclaimUnfilledOnChain(params: {
+  chainId: number;
+  presaleContract: string;
+}): Promise<{ txHash: string; reclaimedUBTC: number }> {
+  if (!isValidEvmAddress(params.presaleContract)) {
+    throw new Error('Presale Router contract address is not configured.');
+  }
+  const { signer } = await getConnectedEthersSigner(params.chainId);
+  const routerAddr = params.presaleContract.trim();
+  const routerContract = new Contract(routerAddr, ROUTER_FULL_ABI, signer);
+  try {
+    const tx = await routerContract.reclaimUnfilledAfterListing();
+    const receipt = await tx.wait(1);
+    let reclaimedUBTC = 0;
+    for (const log of receipt?.logs || []) {
+      if (String(log.address || '').toLowerCase() !== routerAddr.toLowerCase()) continue;
+      try {
+        const parsed = routerFullIface.parseLog({ topics: [...log.topics], data: log.data });
+        if (parsed?.name === 'UnfilledEscrowReclaimed') {
+          reclaimedUBTC = formatBigIntUnits(BigInt(parsed.args[1]), 18, 4);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return { txHash: String(tx.hash), reclaimedUBTC };
+  } catch (err) {
+    throw new Error(extractReadableEvmError(err, 'Failed to reclaim unfilled escrow tokens.'));
+  }
+}
+
+export async function executeRouterOwnerTx(params: {
+  chainId: number;
+  presaleContract: string;
+  method: 'advancePhase' | 'unlockListingBonus' | 'setDepositWallet' | 'setWithdrawalWallet' | 'setVoucherSigner';
+  args: unknown[];
+}): Promise<string> {
+  if (!isValidEvmAddress(params.presaleContract)) {
+    throw new Error('Please save a valid Presale Router contract address first.');
+  }
+  const { signer } = await getConnectedEthersSigner(params.chainId);
+  const contract = new Contract(params.presaleContract.trim(), ROUTER_FULL_ABI, signer);
+  try {
+    const tx = await contract[params.method](...params.args);
+    await tx.wait(1);
+    return String(tx.hash);
+  } catch (err) {
+    throw new Error(extractReadableEvmError(err, `Router ${params.method} transaction failed.`));
+  }
+}
+
+export async function executeUsdtApproveRouterTx(params: {
+  chainId: number;
+  usdtContract: string;
+  presaleContract: string;
+  budgetUSD: number;
+}): Promise<string> {
+  if (!isValidEvmAddress(params.usdtContract) || !isValidEvmAddress(params.presaleContract)) {
+    throw new Error('Valid USDT and Presale Router contract addresses required.');
+  }
+  if (!Number.isFinite(params.budgetUSD) || params.budgetUSD <= 0) {
+    throw new Error('Enter a valid USDT allowance budget greater than 0.');
+  }
+  const { signer, chainId } = await getConnectedEthersSigner(params.chainId);
+  const usdtDec = await callErc20Decimals(chainId, params.usdtContract.trim(), 18);
+  const raw = toRawUnits(params.budgetUSD, usdtDec);
+  const contract = new Contract(params.usdtContract.trim(), ERC20_TX_ABI, signer);
+  try {
+    const tx = await contract.approve(params.presaleContract.trim(), raw);
+    await tx.wait(1);
+    return String(tx.hash);
+  } catch (err) {
+    throw new Error(extractReadableEvmError(err, 'USDT approve transaction failed.'));
+  }
+}
+
 
 

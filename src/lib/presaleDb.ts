@@ -98,13 +98,19 @@ export async function saveProfileToDatabase(
 export async function saveSellPlanToDatabase(
   user: User,
   sellPlan: SellPlan,
-  walletAddress = ''
+  walletAddress = '',
+  proof?: { txHash?: string; lockTxHash?: string }
 ): Promise<void> {
   if (!user) return;
   await apiRequest('/api/sell-plan', {
     method: 'PUT',
     user,
-    body: { sellPlan, walletAddress },
+    body: {
+      sellPlan,
+      walletAddress,
+      txHash: proof?.txHash,
+      lockTxHash: proof?.lockTxHash,
+    },
   });
   emitLedgerRefresh();
 }
@@ -154,6 +160,7 @@ export async function recordMLMReferralToDatabase(
     totalInvestedUSD: number;
     tokensBought: number;
     commissionEarnedUSD: number;
+    txHash?: string;
   }
 ): Promise<void> {
   if (!user) return;
@@ -165,13 +172,80 @@ export async function recordMLMReferralToDatabase(
   emitLedgerRefresh();
 }
 
-export async function claimAllMLMReferralsInDatabase(user: User): Promise<void> {
+export async function claimAllMLMReferralsInDatabase(
+  user: User,
+  proof?: { txHash?: string; walletAddress?: string }
+): Promise<void> {
   if (!user) return;
   await apiRequest('/api/mlm-referrals/claim', {
     method: 'POST',
     user,
+    body: proof || {},
   });
   emitLedgerRefresh();
+}
+
+export interface PreparedWithdrawVoucher {
+  grossAmountRaw: string;
+  grossUSD: number;
+  nonce: string;
+  deadline: number;
+  signature: string;
+  signerAddress: string;
+}
+
+export async function prepareWithdrawVoucherInBackend(
+  user: User,
+  payload: {
+    source: 'mlm' | 'reward';
+    walletAddress: string;
+    claimType?: 'first_salary' | 'monthly_salary' | 'royalty';
+    targetId?: string;
+    cycleMonth?: number;
+  }
+): Promise<PreparedWithdrawVoucher> {
+  const res = await apiRequest<{ voucher: PreparedWithdrawVoucher }>('/api/vouchers/prepare', {
+    method: 'POST',
+    user,
+    body: payload,
+  });
+  return res.voucher;
+}
+
+export async function confirmWithdrawVoucherInBackend(
+  user: User,
+  payload: {
+    source: 'mlm' | 'reward';
+    txHash: string;
+    walletAddress: string;
+    claimType?: 'first_salary' | 'monthly_salary' | 'royalty';
+    targetId?: string;
+    cycleMonth?: number;
+  }
+): Promise<{ confirmed: boolean; txHash: string; claim?: RankClaimHistory; claimedUSD?: number }> {
+  const res = await apiRequest<{
+    confirmed: boolean;
+    txHash: string;
+    claim?: RankClaimHistory;
+    claimedUSD?: number;
+  }>('/api/vouchers/confirm', {
+    method: 'POST',
+    user,
+    body: payload,
+  });
+  emitLedgerRefresh();
+  return res;
+}
+
+export async function fetchAdminVoucherStatus(
+  adminUser: User
+): Promise<{ configured: boolean; address: string }> {
+  if (!isAdminUser(adminUser)) {
+    return { configured: false, address: '' };
+  }
+  return apiRequest<{ configured: boolean; address: string }>('/api/admin/voucher-status', {
+    user: adminUser,
+  });
 }
 
 export function subscribeToUserSellPlan(

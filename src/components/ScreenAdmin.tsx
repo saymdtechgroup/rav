@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import { ADMIN_EMAIL, isAdminUser } from '../lib/firebase';
 import {
   fetchAdminDashboardData,
+  fetchAdminVoucherStatus,
   resetRewardConfigInDatabase,
   savePresaleConfigToDatabase,
   saveRewardConfigToDatabase,
@@ -13,7 +14,9 @@ import { MlmAdminControlPanel } from './MlmAdminControlPanel';
 import { RewardAdminPanel } from './RewardAdminPanel';
 import { SOLIDITY_BLUEPRINTS } from '../data/solidityBlueprints';
 import {
+  executeRouterOwnerTx,
   executeUbtcAdminTx,
+  executeUsdtApproveRouterTx,
   fetchBscReserveTelemetry,
   fetchRouterSalesAnalytics,
   fetchUbtcOnChainAdminStatus,
@@ -95,6 +98,10 @@ export const ScreenAdmin: React.FC<ScreenAdminProps> = ({
   const [newPrivateTraderInput, setNewPrivateTraderInput] = useState('');
   const [onChainBusyKey, setOnChainBusyKey] = useState<string | null>(null);
   const [confirmOpenPublic, setConfirmOpenPublic] = useState(false);
+  const [confirmAdvancePhase, setConfirmAdvancePhase] = useState(false);
+  const [confirmUnlockBonus, setConfirmUnlockBonus] = useState(false);
+  const [allowanceBudgetInput, setAllowanceBudgetInput] = useState('25000');
+  const [voucherStatus, setVoucherStatus] = useState<{ configured: boolean; address: string } | null>(null);
   const [showSolidityContracts, setShowSolidityContracts] = useState(false);
   const [selectedContractId, setSelectedContractId] = useState<'zusd' | 'ubtc' | 'router'>('router');
   const [copiedSolKey, setCopiedSolKey] = useState<string | null>(null);
@@ -249,13 +256,69 @@ export const ScreenAdmin: React.FC<ScreenAdminProps> = ({
     }
   };
 
+  const handleRunRouterOwnerAction = async (
+    busyKey: string,
+    method: 'advancePhase' | 'unlockListingBonus' | 'setDepositWallet' | 'setWithdrawalWallet' | 'setVoucherSigner',
+    args: unknown[],
+    successLabel: string
+  ) => {
+    setOnChainBusyKey(busyKey);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const txHash = await executeRouterOwnerTx({
+        chainId: Number(draftConfig.chainId) || 56,
+        presaleContract: draftConfig.presaleContract,
+        method,
+        args,
+      });
+      setStatusMsg(`✓ Router confirmed (${successLabel}) · Tx: ${txHash.slice(0, 12)}…`);
+      setConfirmAdvancePhase(false);
+      setConfirmUnlockBonus(false);
+      await refreshBscMonitor(draftConfig);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Router on-chain transaction failed.');
+    } finally {
+      setOnChainBusyKey(null);
+    }
+  };
+
+  const handleApproveRouterUsdtBudget = async () => {
+    const budget = parseFloat(allowanceBudgetInput) || 0;
+    if (budget <= 0) {
+      setErrorMsg('Sahi USDT allowance budget ($ USD) enter karein.');
+      return;
+    }
+    setOnChainBusyKey('approve-usdt');
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const txHash = await executeUsdtApproveRouterTx({
+        chainId: Number(draftConfig.chainId) || 56,
+        usdtContract: draftConfig.usdtContract,
+        presaleContract: draftConfig.presaleContract,
+        budgetUSD: budget,
+      });
+      setStatusMsg(`✓ Router USDT Allowance set to $${budget.toLocaleString('en-US')} · Tx: ${txHash.slice(0, 12)}…`);
+      await refreshBscMonitor(draftConfig);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'USDT allowance approval failed.');
+    } finally {
+      setOnChainBusyKey(null);
+    }
+  };
+
   const loadData = async () => {
     if (!firebaseUser || !isAdmin) return;
     setLoading(true);
     setErrorMsg(null);
     try {
-      const data = await fetchAdminDashboardData(firebaseUser);
+      const [data, vStat] = await Promise.all([
+        fetchAdminDashboardData(firebaseUser),
+        fetchAdminVoucherStatus(firebaseUser).catch(() => null),
+      ]);
       setPayload(data);
+      if (vStat) setVoucherStatus(vStat);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to load admin records.');
     } finally {
@@ -784,6 +847,164 @@ export const ScreenAdmin: React.FC<ScreenAdminProps> = ({
                 <div className="text-[11px] text-[#8fb0b8] mt-1 font-mono tabular-nums">
                   uBTC: {bscTelemetry?.depositUBTC !== null && bscTelemetry?.depositUBTC !== undefined ? bscTelemetry.depositUBTC.toLocaleString('en-US') : '—'} · BNB: {bscTelemetry?.depositBNB !== null && bscTelemetry?.depositBNB !== undefined ? bscTelemetry.depositBNB : '—'}
                 </div>
+              </div>
+            </div>
+
+            {/* 1-Click Withdrawal Allowance & Backend Voucher Signer Readiness */}
+            <div className="rounded-xl bg-[#081826] border border-[#1d3a4c] p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-white">
+                    Router USDT Budget Approval &amp; EIP-712 Server Voucher Status
+                  </div>
+                  <div className="text-[11px] text-[#8fb0b8] mt-0.5">
+                    Server Signer:{' '}
+                    {voucherStatus?.configured ? (
+                      <span className="text-[#34e0a1] font-mono">
+                        ✓ Configured ({shortAddr(voucherStatus.address)})
+                      </span>
+                    ) : (
+                      <span className="text-rose-300 font-mono">
+                        ⚠ VOUCHER_SIGNER_PRIVATE_KEY Missing in Server .env
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="number"
+                    min={10}
+                    value={allowanceBudgetInput}
+                    onChange={(e) => setAllowanceBudgetInput(e.target.value)}
+                    aria-label="USDT Allowance Budget USD"
+                    className="w-28 rounded-lg bg-[#0b1f31] border border-[#1d3a4c] px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-[#34e0a1]"
+                  />
+                  <button
+                    type="button"
+                    disabled={onChainBusyKey !== null || !hasRouterAddr}
+                    onClick={() => void handleApproveRouterUsdtBudget()}
+                    className="px-3.5 py-1.5 rounded-lg bg-[#34e0a1] hover:brightness-110 text-[#04202a] text-xs font-bold cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                  >
+                    {onChainBusyKey === 'approve-usdt' ? 'Signing…' : 'Approve Router USDT Budget'}
+                  </button>
+                </div>
+              </div>
+
+              {/* On-Chain Router Owner Controls */}
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#1d3a4c]/60 text-[11px]">
+                <button
+                  type="button"
+                  disabled={onChainBusyKey !== null || !hasRouterAddr || !hasDepositAddr}
+                  onClick={() =>
+                    void handleRunRouterOwnerAction(
+                      'r-dep',
+                      'setDepositWallet',
+                      [(draftConfig.depositWallet || draftConfig.adminWallet).trim()],
+                      'Router Deposit Wallet Updated'
+                    )
+                  }
+                  className="px-2.5 py-1.5 rounded-lg bg-[#173246] hover:bg-[#1d3a4c] text-[#3ddbd0] font-semibold cursor-pointer disabled:opacity-40"
+                >
+                  {onChainBusyKey === 'r-dep' ? 'Signing…' : 'Set Router Deposit Wallet'}
+                </button>
+                <button
+                  type="button"
+                  disabled={onChainBusyKey !== null || !hasRouterAddr || !hasWithdrawalAddr}
+                  onClick={() =>
+                    void handleRunRouterOwnerAction(
+                      'r-with',
+                      'setWithdrawalWallet',
+                      [draftConfig.withdrawalWallet.trim()],
+                      'Router Withdrawal Wallet Updated'
+                    )
+                  }
+                  className="px-2.5 py-1.5 rounded-lg bg-[#173246] hover:bg-[#1d3a4c] text-[#34e0a1] font-semibold cursor-pointer disabled:opacity-40"
+                >
+                  {onChainBusyKey === 'r-with' ? 'Signing…' : 'Set Router Withdrawal Wallet'}
+                </button>
+                <button
+                  type="button"
+                  disabled={onChainBusyKey !== null || !hasRouterAddr || !isValidEvmAddress(draftConfig.voucherSigner)}
+                  onClick={() =>
+                    void handleRunRouterOwnerAction(
+                      'r-signer',
+                      'setVoucherSigner',
+                      [draftConfig.voucherSigner.trim()],
+                      'Router Voucher Signer Updated'
+                    )
+                  }
+                  className="px-2.5 py-1.5 rounded-lg bg-[#173246] hover:bg-[#1d3a4c] text-[#ffb347] font-semibold cursor-pointer disabled:opacity-40"
+                >
+                  {onChainBusyKey === 'r-signer' ? 'Signing…' : 'Set Router Voucher Signer'}
+                </button>
+
+                {!confirmAdvancePhase ? (
+                  <button
+                    type="button"
+                    disabled={onChainBusyKey !== null || !hasRouterAddr}
+                    onClick={() => setConfirmAdvancePhase(true)}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#0b7f86] hover:brightness-110 text-white font-semibold cursor-pointer disabled:opacity-40"
+                  >
+                    Advance Router Phase →
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={onChainBusyKey !== null}
+                      onClick={() =>
+                        void handleRunRouterOwnerAction('r-adv', 'advancePhase', [], 'Router Phase Advanced')
+                      }
+                      className="px-2.5 py-1.5 rounded-lg bg-amber-500 text-[#04202a] font-bold cursor-pointer"
+                    >
+                      {onChainBusyKey === 'r-adv' ? 'Advancing…' : 'Confirm Advance Phase'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmAdvancePhase(false)}
+                      className="px-2 py-1.5 rounded-lg bg-[#173246] text-[#8fb0b8] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </span>
+                )}
+
+                {!confirmUnlockBonus ? (
+                  <button
+                    type="button"
+                    disabled={onChainBusyKey !== null || !hasRouterAddr}
+                    onClick={() => setConfirmUnlockBonus(true)}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#ffd700]/20 hover:bg-[#ffd700]/30 border border-[#ffd700]/40 text-[#ffd700] font-semibold cursor-pointer disabled:opacity-40"
+                  >
+                    Unlock Listing Bonus
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={onChainBusyKey !== null}
+                      onClick={() =>
+                        void handleRunRouterOwnerAction(
+                          'r-unlock',
+                          'unlockListingBonus',
+                          [],
+                          'Listing Bonus & Escrow Reclaim Unlocked'
+                        )
+                      }
+                      className="px-2.5 py-1.5 rounded-lg bg-rose-600 text-white font-bold cursor-pointer"
+                    >
+                      {onChainBusyKey === 'r-unlock' ? 'Unlocking…' : 'Confirm Unlock Listing'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmUnlockBonus(false)}
+                      className="px-2 py-1.5 rounded-lg bg-[#173246] text-[#8fb0b8] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </span>
+                )}
               </div>
             </div>
           </div>

@@ -1,24 +1,30 @@
 import React, { useState, useMemo } from 'react';
+import type { User } from 'firebase/auth';
 import { DEFAULT_MLM_CONFIG, DEFAULT_REWARD_CONFIG } from '../data/rewardDefaults';
 import {
   MLMLevelInfo,
   MLMDownlineMember,
   MLMClaimRecord,
   MlmControlConfig,
+  PresaleGlobalConfig,
   RewardGlobalConfig,
   SellPlan,
   UserRewardsStatus,
 } from '../types/presale';
+import { executeWithdrawWithVoucherOnChain, LIVE_CONTRACT_DEFAULTS } from '../lib/bscMonitor';
+import { confirmWithdrawVoucherInBackend, prepareWithdrawVoucherInBackend } from '../lib/presaleDb';
 
 interface ScreenMLMProps {
   walletConnected: boolean;
   walletAddress: string;
+  firebaseUser?: User | null;
+  globalConfig?: PresaleGlobalConfig;
   onToggleWallet: () => void;
   onOpenBuy: () => void;
   liveMembers?: MLMDownlineMember[];
   liveBonusClaimableUSD?: number;
   claimHistory?: MLMClaimRecord[];
-  onClearLiveBonus?: () => void;
+  onClearLiveBonus?: (feeUSD?: number) => void;
   referredByWallet?: string;
   mlmConfig?: MlmControlConfig;
   sellPlan?: SellPlan;
@@ -29,6 +35,8 @@ interface ScreenMLMProps {
 export const ScreenMLM: React.FC<ScreenMLMProps> = ({
   walletConnected,
   walletAddress,
+  firebaseUser = null,
+  globalConfig,
   onToggleWallet,
   liveMembers = [],
   liveBonusClaimableUSD = 0,
@@ -60,6 +68,7 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
   const claimableBalance = Number(liveBonusClaimableUSD.toFixed(2));
   const [isClaiming, setIsClaiming] = useState(false);
   const [claimSuccessMsg, setClaimSuccessMsg] = useState<string | null>(null);
+  const [claimErrorMsg, setClaimErrorMsg] = useState<string | null>(null);
 
   // Calculator state
   const [calcDirects, setCalcDirects] = useState<number>(5);
@@ -199,31 +208,64 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
     setTimeout(() => setCopiedCode(false), 2500);
   };
 
-  // Handle Claim Rewards ($10 Min Withdrawal + 5% Admin Withdrawal Fee)
-  const handleClaimIncome = () => {
+  // Handle Claim Rewards via EIP-712 Voucher on BSC Mainnet ($10 Min Withdrawal + 5% Admin Withdrawal Fee)
+  const handleClaimIncome = async () => {
     if (!hasConnectedWallet) {
       onToggleWallet();
       return;
     }
-    if (claimableBalance < 10) {
-      setClaimSuccessMsg(
-        `⚠️ Minimum withdrawal is $10.00 USDT (current balance: $${claimableBalance.toFixed(2)}).`
-      );
-      setTimeout(() => setClaimSuccessMsg(null), 4000);
+    if (!firebaseUser) {
+      setClaimErrorMsg('Session is still initializing — please wait a second and try again.');
+      setTimeout(() => setClaimErrorMsg(null), 4000);
       return;
     }
-    setIsClaiming(true);
-    setTimeout(() => {
-      const grossAmount = claimableBalance;
-      const feeAmount = Number((grossAmount * 0.05).toFixed(2));
-      const netAmount = Number((grossAmount - feeAmount).toFixed(2));
-      onClearLiveBonus?.();
-      setIsClaiming(false);
-      setClaimSuccessMsg(
-        `🎉 Withdrawn $${netAmount.toFixed(2)} Net USDT to your wallet! (Gross $${grossAmount.toFixed(2)} - 5% Admin Fee: $${feeAmount.toFixed(2)})`
+    if (claimableBalance < 10) {
+      setClaimErrorMsg(
+        `Minimum withdrawal is $10.00 USDT (current balance: $${claimableBalance.toFixed(2)}).`
       );
-      setTimeout(() => setClaimSuccessMsg(null), 5000);
-    }, 600);
+      setTimeout(() => setClaimErrorMsg(null), 4000);
+      return;
+    }
+
+    setIsClaiming(true);
+    setClaimErrorMsg(null);
+    setClaimSuccessMsg(null);
+    try {
+      const voucher = await prepareWithdrawVoucherInBackend(firebaseUser, {
+        source: 'mlm',
+        walletAddress,
+      });
+
+      const txRes = await executeWithdrawWithVoucherOnChain({
+        chainId: globalConfig?.chainId || 56,
+        presaleContract: globalConfig?.presaleContract || LIVE_CONTRACT_DEFAULTS.presaleContract,
+        usdtContract: globalConfig?.usdtContract || LIVE_CONTRACT_DEFAULTS.usdtContract,
+        grossAmountRaw: voucher.grossAmountRaw,
+        nonce: voucher.nonce,
+        deadline: voucher.deadline,
+        signature: voucher.signature,
+      });
+
+      await confirmWithdrawVoucherInBackend(firebaseUser, {
+        source: 'mlm',
+        txHash: txRes.txHash,
+        walletAddress,
+      });
+
+      const grossAmount = txRes.grossUSDT || claimableBalance;
+      const feeAmount = txRes.feeUSDT || Number((grossAmount * 0.05).toFixed(2));
+      const netAmount = txRes.netUSDT || Number((grossAmount - feeAmount).toFixed(2));
+      onClearLiveBonus?.(feeAmount);
+      setClaimSuccessMsg(
+        `🎉 Withdrawn $${netAmount.toFixed(2)} Net USDT on-chain! (Gross $${grossAmount.toFixed(2)} - 5% Fee $${feeAmount.toFixed(2)}) · Tx: ${txRes.txHash.slice(0, 12)}…`
+      );
+      setTimeout(() => setClaimSuccessMsg(null), 7000);
+    } catch (err) {
+      setClaimErrorMsg(err instanceof Error ? err.message : 'On-chain MLM withdrawal failed.');
+      setTimeout(() => setClaimErrorMsg(null), 7000);
+    } finally {
+      setIsClaiming(false);
+    }
   };
 
   // Calculate simulated projection across all 20 levels (Hybrid Pro 17.5% Plan)
@@ -464,6 +506,11 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
         {claimSuccessMsg && (
           <div className="mt-3 p-2.5 rounded-xl bg-[#34e0a1]/15 border border-[#34e0a1]/40 text-[#34e0a1] text-xs font-semibold font-mono animate-in fade-in">
             {claimSuccessMsg}
+          </div>
+        )}
+        {claimErrorMsg && (
+          <div className="mt-3 p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-semibold animate-in fade-in">
+            ⚠️ {claimErrorMsg}
           </div>
         )}
       </div>
