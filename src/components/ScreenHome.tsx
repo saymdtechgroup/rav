@@ -146,10 +146,18 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
   const activePhase = PHASES[activePhaseIdx];
   const activePhaseSummary = publicStats?.phaseSummaries?.[activePhaseIdx];
   const activePhaseRaisedUSD = activePhaseSummary?.raisedUSD || 0;
-  const pctSold =
-    activePhase.maxRaise > 0
-      ? Math.min(100, Math.round((activePhaseRaisedUSD / activePhase.maxRaise) * 100))
+  const activePhaseCapUBTC = activePhaseSummary?.companyCapUBTC || activePhase.tokensAllocated;
+  const activePhaseTokensSold = activePhaseSummary?.tokensSold || 0;
+  const activePhaseTokensLeft =
+    activePhaseSummary?.remainingSupplyUBTC ?? Math.max(0, activePhaseCapUBTC - activePhaseTokensSold);
+  const activePhaseQueued = activePhaseSummary?.queuedTokens || 0;
+  const rawPctSold =
+    activePhaseCapUBTC > 0
+      ? (activePhaseTokensSold / activePhaseCapUBTC) * 100
+      : activePhase.maxRaise > 0
+      ? (activePhaseRaisedUSD / activePhase.maxRaise) * 100
       : 0;
+  const pctSold = Math.min(100, rawPctSold > 0 && rawPctSold < 1 ? Number(rawPctSold.toFixed(2)) : Math.round(rawPctSold));
 
   // Live FIFO queue snapshot (tracks active phase, or Phase 2 if Phase 1 has 0 queued and Phase 2 has queue)
   const fifoTargetPhaseId =
@@ -169,15 +177,26 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
     ? (fifoSummary?.fifoOrders || [])
         .filter((o) => o.orderNumber < userFifoOrder.orderNumber)
         .reduce((s, o) => s + Math.max(0, o.amount - (o.tokensFilled || 0)), 0)
+    : routerState?.loaded && fifoTargetPhaseId < 4
+    ? routerState.phases[fifoTargetPhaseId]?.tokensAhead || 0
     : 0;
-  const userQueuedInFifoPhase =
+  const routerPhaseQueued =
+    routerState?.loaded && fifoTargetPhaseId < 4
+      ? routerState.phases[fifoTargetPhaseId]?.initialInOrder || 0
+      : 0;
+  const userQueuedInFifoPhase = Math.max(
+    routerPhaseQueued,
     fifoTargetPhaseId === 0
       ? sellPlan.sellLive || 0
       : fifoTargetPhaseId === 1
       ? sellPlan.sellPhase2 || 0
       : fifoTargetPhaseId === 2
       ? sellPlan.sellPhase3 || 0
-      : sellPlan.sellPhase4 || 0;
+      : sellPlan.sellPhase4 || 0
+  );
+  const userFifoSerial =
+    userFifoOrder?.orderNumber ||
+    (routerState?.loaded && fifoTargetPhaseId < 4 ? routerState.phases[fifoTargetPhaseId]?.serialNumber || 0 : 0);
 
   // Live MLM stats from PostgreSQL
   const mlmL1Members = mlmMembers.filter((m) => m.level === 1);
@@ -573,12 +592,23 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
                 <div className="bar h-2.5 bg-[#173246] rounded-full overflow-hidden">
                   <i
                     className="block h-full bg-gradient-to-r from-[#0b7f86] to-[#3ddbd0] transition-all duration-500"
-                    style={{ width: `${pctSold}%` }}
+                    style={{ width: `${activePhaseTokensSold > 0 ? Math.max(2, pctSold) : 0}%` }}
                   />
                 </div>
-                <div className="flex justify-between text-[11px] text-[#8fb0b8] mt-1.5 font-mono tabular-nums">
+                <div className="flex justify-between text-[11px] text-[#34e0a1] mt-1.5 font-mono tabular-nums font-semibold">
+                  <span>{activePhaseTokensSold.toLocaleString('en-US')} uBTC Sold</span>
+                  <span className="text-[#3ddbd0]">
+                    {activePhaseTokensLeft.toLocaleString('en-US')} uBTC Left
+                  </span>
+                </div>
+                <div className="flex justify-between text-[10px] text-[#8fb0b8] mt-1 font-mono tabular-nums">
                   <span>{formatRaiseCompact(activePhaseRaisedUSD)} Raised</span>
-                  <span>Target {formatRaiseCompact(activePhase.maxRaise)}</span>
+                  <span>
+                    {activePhaseQueued > 0
+                      ? `FIFO Queue: ${activePhaseQueued.toLocaleString('en-US')} uBTC · `
+                      : ''}
+                    Target {formatRaiseCompact(activePhase.maxRaise)}
+                  </span>
                 </div>
               </div>
 
@@ -588,10 +618,13 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
                   <b className="text-white font-mono text-base block mt-0.5 tabular-nums">${activePhase.price.toFixed(2)}</b>
                 </div>
                 <div className="bg-[#0b1f31] p-2.5 rounded-xl border border-[#1d3a4c] text-center">
-                  <span className="text-[11px] text-[#8fb0b8] block">Fresh Supply Cap</span>
-                  <b className="text-[#3ddbd0] font-mono text-base block mt-0.5 tabular-nums">
-                    {(activePhase.tokensAllocated / 1_000_000).toFixed(1).replace(/\.0$/, '')}M uBTC
+                  <span className="text-[11px] text-[#8fb0b8] block">Remaining Supply</span>
+                  <b className="text-[#3ddbd0] font-mono text-sm sm:text-base block mt-0.5 tabular-nums">
+                    {activePhaseTokensLeft.toLocaleString('en-US')}
                   </b>
+                  <span className="text-[10px] text-[#8fb0b8] font-mono">
+                    of {(activePhaseCapUBTC / 1_000_000).toFixed(1).replace(/\.0$/, '')}M uBTC
+                  </span>
                 </div>
               </div>
 
@@ -646,7 +679,7 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
           <div className="bg-[#0b1f31] p-3 rounded-xl border border-[#1d3a4c]">
             <span className="text-[#8fb0b8] text-[11px] block">Your Queue Position</span>
             <b className="text-[#34e0a1] font-mono text-sm sm:text-base block mt-0.5">
-              {userFifoOrder ? `#${userFifoOrder.orderNumber} in Line` : 'Not Queued'}
+              {userFifoSerial > 0 ? `#${userFifoSerial} in Line` : 'Not Queued'}
             </b>
             <span className="text-[10px] text-[#8fb0b8]">Verified rank</span>
           </div>
@@ -856,51 +889,83 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
             const isLock = st === 'lock';
             const isLive = st === 'live';
             const isDone = st === 'done';
+            const pSum = publicStats?.phaseSummaries?.[i];
+            const capTokens = pSum?.companyCapUBTC || p.tokensAllocated;
+            const soldTokens = pSum?.tokensSold || 0;
+            const leftTokens = pSum?.remainingSupplyUBTC ?? Math.max(0, capTokens - soldTokens);
+            const queuedInPhase = pSum?.queuedTokens || 0;
+            const barWidth =
+              soldTokens > 0 ? Math.max(2, Math.min(100, (soldTokens / Math.max(1, capTokens)) * 100)) : 0;
 
             return (
               <div
                 key={i}
-                className={`acc flex items-center gap-3 bg-[#0f2536] border border-[#1d3a4c] rounded-2xl p-3 ${
-                  isLock ? 'opacity-65' : ''
+                className={`acc bg-[#0f2536] border border-[#1d3a4c] rounded-2xl p-3 space-y-2 ${
+                  isLock ? 'opacity-80' : ''
                 }`}
               >
-                <div
-                  className="ai w-10 h-10 rounded-xl grid place-items-center font-bold shrink-0 text-sm"
-                  style={{ backgroundColor: `${p.color}33`, color: p.color }}
-                >
-                  {isLock ? '🔒' : i + 1}
+                <div className="flex items-center gap-3">
+                  <div
+                    className="ai w-10 h-10 rounded-xl grid place-items-center font-bold shrink-0 text-sm"
+                    style={{ backgroundColor: `${p.color}33`, color: p.color }}
+                  >
+                    {isLock ? '🔒' : i + 1}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <b className="block text-sm font-semibold text-white">
+                      {p.name} · ${p.price.toFixed(2)}
+                    </b>
+                    <small className="block text-xs text-[#8fb0b8]">
+                      {isLock ? `Opens after ${PHASES[i - 1].name} closes · ` : ''}
+                      {capTokens.toLocaleString('en-US')} Fresh
+                      {p.marketVolumeCap && p.marketVolumeCap > p.tokensAllocated
+                        ? ` (+${(p.marketVolumeCap - p.tokensAllocated).toLocaleString('en-US')} Resale = ${p.marketVolumeCap.toLocaleString('en-US')} Vol)`
+                        : ' uBTC'}
+                    </small>
+                  </div>
+                  <div className="text-right shrink-0">
+                    {isLive && (
+                      <span className="pill live inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-[#34e0a1]/15 text-[#34e0a1]">
+                        Live
+                      </span>
+                    )}
+                    {isDone && (
+                      <span className="pill done inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-[#3ddbd0]/15 text-[#3ddbd0]">
+                        Sold out
+                      </span>
+                    )}
+                    {isLock && (
+                      <span className="pill inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-[#173246] text-[#8fb0b8]">
+                        Locked
+                      </span>
+                    )}
+                    <small className="block text-[11px] text-[#8fb0b8] mt-0.5 font-mono tabular-nums">
+                      Fresh raise {formatRaiseCompact(p.maxRaise)}
+                    </small>
+                  </div>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <b className="block text-sm font-semibold text-white">
-                    {p.name} · ${p.price.toFixed(2)}
-                  </b>
-                  <small className="block text-xs text-[#8fb0b8]">
-                    {isLock ? `Opens after ${PHASES[i - 1].name} closes · ` : ''}
-                    {p.tokensAllocated.toLocaleString('en-US')} Fresh
-                    {p.marketVolumeCap && p.marketVolumeCap > p.tokensAllocated
-                      ? ` (+${(p.marketVolumeCap - p.tokensAllocated).toLocaleString('en-US')} Resale = ${p.marketVolumeCap.toLocaleString('en-US')} Vol)`
-                      : ' uBTC'}
-                  </small>
-                </div>
-                <div className="text-right shrink-0">
-                  {isLive && (
-                    <span className="pill live inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-[#34e0a1]/15 text-[#34e0a1]">
-                      Live
+
+                {/* Live per-phase Sold vs Remaining tokens + Escrow FIFO bar */}
+                <div className="bg-[#081826]/70 rounded-xl px-3 py-2 border border-[#1d3a4c]/60">
+                  <div className="h-1.5 bg-[#173246] rounded-full overflow-hidden mb-1.5">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#0b7f86] to-[#34e0a1] transition-all duration-500"
+                      style={{ width: `${barWidth}%` }}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                    <span className="text-[#34e0a1] font-semibold">
+                      Sold: {soldTokens.toLocaleString('en-US')} uBTC
                     </span>
-                  )}
-                  {isDone && (
-                    <span className="pill done inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-[#3ddbd0]/15 text-[#3ddbd0]">
-                      Sold out
+                    <span className="text-[#3ddbd0]">
+                      Left: {leftTokens.toLocaleString('en-US')} uBTC
                     </span>
-                  )}
-                  {isLock && (
-                    <span className="pill inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-[#173246] text-[#8fb0b8]">
-                      Locked
-                    </span>
-                  )}
-                  <small className="block text-[11px] text-[#8fb0b8] mt-0.5 font-mono tabular-nums">
-                    Fresh raise {formatRaiseCompact(p.maxRaise)}
-                  </small>
+                    {queuedInPhase > 0 && (
+                      <span className="text-[#ffd700]">
+                        FIFO Escrow: {queuedInPhase.toLocaleString('en-US')} uBTC
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
             );

@@ -398,6 +398,9 @@ export interface PublicPhaseSummary {
   raisedUSD: number;
   queuedTokens: number;
   filledTokens: number;
+  companyCapUBTC?: number;
+  userSoldUBTC?: number;
+  remainingSupplyUBTC?: number;
   fifoOrders: FIFOOrder[];
 }
 

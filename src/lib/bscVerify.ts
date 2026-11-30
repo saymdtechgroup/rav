@@ -117,7 +117,14 @@ export async function verifyRouterTxOnBsc(params: {
   }
 
   return withRpcProvider(params.chainId, async (provider) => {
-    const receipt = await provider.getTransactionReceipt(cleanHash);
+    let receipt = await provider.getTransactionReceipt(cleanHash);
+    if (!receipt) {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        receipt = await provider.getTransactionReceipt(cleanHash);
+        if (receipt) break;
+      }
+    }
     if (!receipt) {
       throw new Error('Transaction receipt not found on BSC yet. Please wait a few seconds and retry.');
     }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { BackgroundCanvas } from './components/BackgroundCanvas';
 import { BlockchainTrack } from './components/BlockchainTrack';
@@ -18,6 +18,7 @@ import { WalletConnectModal } from './components/WalletConnectModal';
 import {
   PHASES,
   PackageTierId,
+  PublicPhaseSummary,
   ScreenId,
   SellPlan,
   UserProfile,
@@ -41,8 +42,12 @@ import {
 } from './lib/walletProviders';
 import {
   LIVE_CONTRACT_DEFAULTS,
+  fetchOnChainFifoQueues,
+  fetchRouterSalesAnalytics,
   fetchUserRouterState,
   fetchWalletTokenBalances,
+  type OnChainFifoSnapshot,
+  type RouterSalesAnalytics,
   type UserRouterOnChainState,
 } from './lib/bscMonitor';
 import {
@@ -170,6 +175,8 @@ export default function App() {
 
   // Live PostgreSQL stats, direct sales, claim history, and reward status
   const [publicStats, setPublicStats] = useState<PublicPresaleStats | null>(null);
+  const [onChainSales, setOnChainSales] = useState<RouterSalesAnalytics | null>(null);
+  const [onChainFifo, setOnChainFifo] = useState<OnChainFifoSnapshot | null>(null);
   const [directSales, setDirectSales] = useState<DirectBuyerSaleRecord[]>([]);
   const [mlmClaimHistory, setMlmClaimHistory] = useState<MLMClaimRecord[]>([]);
   const [rewardsStatus, setRewardsStatus] = useState<UserRewardsStatus | null>(null);
@@ -297,7 +304,7 @@ export default function App() {
     sellPlanRef.current = sellPlan;
   }, [sellPlan]);
 
-  // Subscribe to Global Presale Config, Reward Config, and Public Live Presale Stats
+  // Subscribe to Global Presale Config, Reward Config, Public DB Stats, and Live BSC Router Telemetry
   useEffect(() => {
     const unsubConfig = subscribeToPresaleConfig((cfg) => {
       setGlobalConfig(cfg);
@@ -315,6 +322,46 @@ export default function App() {
       unsubPublic();
     };
   }, [walletConnected, walletAddress]);
+
+  // Public On-Chain Sales Breakdown + Global FIFO Queue Sync (runs automatically even without wallet sign-in)
+  useEffect(() => {
+    let active = true;
+    const syncPublicChainData = async () => {
+      try {
+        const activeChain = globalConfig.chainId === 97 ? 97 : 56;
+        const routerAddr = globalConfig.presaleContract || LIVE_CONTRACT_DEFAULTS.presaleContract;
+        const [salesRes, fifoRes] = await Promise.all([
+          fetchRouterSalesAnalytics({
+            chainId: activeChain,
+            presaleContract: routerAddr,
+          }),
+          fetchOnChainFifoQueues({
+            chainId: activeChain,
+            presaleContract: routerAddr,
+            viewerWallet: walletConnected ? walletAddress : '',
+          }),
+        ]);
+        if (active) {
+          if (salesRes.deployed) setOnChainSales(salesRes);
+          if (fifoRes.loaded) setOnChainFifo(fifoRes);
+        }
+      } catch {
+        // ignore transient RPC error
+      }
+    };
+    void syncPublicChainData();
+    const timer = window.setInterval(() => void syncPublicChainData(), 25_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [
+    globalConfig.chainId,
+    globalConfig.presaleContract,
+    walletConnected,
+    walletAddress,
+    chainRefreshNonce,
+  ]);
 
   // Passive restoration ONLY if a real browser wallet extension already authorized this exact address
   useEffect(() => {
@@ -450,6 +497,51 @@ export default function App() {
           setUbtcOnChainBalance(res.ubtcOnChainBalance);
           if (rState.loaded) {
             setRouterState(rState);
+            setSellPlan((prev) => {
+              const chainLocked = Boolean(rState.hasLockedSellPlan);
+              const chainP1 = rState.phases[0]?.initialInOrder || 0;
+              const chainP2 = rState.phases[1]?.initialInOrder || 0;
+              const chainP3 = rState.phases[2]?.initialInOrder || 0;
+              const chainP4 = rState.phases[3]?.initialInOrder || 0;
+              const totalChainEscrow = chainP1 + chainP2 + chainP3 + chainP4;
+              const heldMin = Math.max(prev.tokensHeld || 0, rState.userHeldUBTC || 0, res.ubtcOnChainBalance + totalChainEscrow);
+
+              if (!chainLocked && totalChainEscrow === 0 && heldMin <= (prev.tokensHeld || 0)) {
+                return prev;
+              }
+              if (
+                prev.planLocked === chainLocked &&
+                prev.tokensHeld >= heldMin &&
+                (!chainLocked ||
+                  ((prev.sellLive || 0) === chainP1 &&
+                    (prev.sellPhase2 || 0) === chainP2 &&
+                    (prev.sellPhase3 || 0) === chainP3 &&
+                    (prev.sellPhase4 || 0) === chainP4))
+              ) {
+                return prev;
+              }
+
+              const reconciled: SellPlan = {
+                ...prev,
+                tokensHeld: heldMin,
+                sellLive: chainLocked || chainP1 > 0 ? chainP1 : prev.sellLive,
+                sellPhase2: chainLocked || chainP2 > 0 ? chainP2 : prev.sellPhase2,
+                sellPhase3: chainLocked || chainP3 > 0 ? chainP3 : prev.sellPhase3,
+                sellPhase4: chainLocked || chainP4 > 0 ? chainP4 : prev.sellPhase4,
+                sellListing: chainLocked
+                  ? Math.max(0, Number((heldMin - totalChainEscrow).toFixed(4)))
+                  : prev.sellListing,
+                bonusTokensLocked: Math.max(prev.bonusTokensLocked || 0, rState.lockedBonusUBTC || 0),
+                planLocked: prev.planLocked || chainLocked || totalChainEscrow > 0,
+                planLockedAt: prev.planLockedAt || (chainLocked ? new Date().toISOString() : undefined),
+              };
+              try {
+                localStorage.setItem(STORAGE_KEY_PLAN, JSON.stringify(reconciled));
+              } catch {
+                // ignore
+              }
+              return reconciled;
+            });
           }
         }
       } catch {
@@ -705,29 +797,34 @@ export default function App() {
         // ignore
       }
       void (async () => {
-        const activeUser = firebaseUser || (await ensureWalletAuthSession());
-        if (activeUser) {
-          await saveSellPlanToDatabase(activeUser, lockedPlan, walletAddress, { lockTxHash });
-          if (lockTxHash) {
-            await recordTransactionToDatabase(activeUser, {
-              walletAddress,
-              txHash: lockTxHash,
-              type: 'plan_lock',
-              currency: 'uBTC',
-              amountUSD: 0,
-              tokensUBTC:
-                (lockedPlan.sellLive || 0) +
-                (lockedPlan.sellPhase2 || 0) +
-                (lockedPlan.sellPhase3 || 0) +
-                (lockedPlan.sellPhase4 || 0) +
-                (lockedPlan.sellListing || 0),
-              phaseId: Math.min(4, curPhase),
-              phaseName: PHASES[curPhase]?.name || 'Listing',
-              note: `P1:${lockedPlan.sellLive} P2:${lockedPlan.sellPhase2} P3:${lockedPlan.sellPhase3} P4:${lockedPlan.sellPhase4 || 0} List:${lockedPlan.sellListing}`,
-            });
+        try {
+          const activeUser = firebaseUser || (await ensureWalletAuthSession());
+          if (activeUser) {
+            await saveSellPlanToDatabase(activeUser, lockedPlan, walletAddress, { lockTxHash });
+            if (lockTxHash) {
+              await recordTransactionToDatabase(activeUser, {
+                walletAddress,
+                txHash: lockTxHash,
+                type: 'plan_lock',
+                currency: 'uBTC',
+                amountUSD: 0,
+                tokensUBTC:
+                  (lockedPlan.sellLive || 0) +
+                  (lockedPlan.sellPhase2 || 0) +
+                  (lockedPlan.sellPhase3 || 0) +
+                  (lockedPlan.sellPhase4 || 0) +
+                  (lockedPlan.sellListing || 0),
+                phaseId: Math.min(4, curPhase),
+                phaseName: PHASES[curPhase]?.name || 'Listing',
+                note: `P1:${lockedPlan.sellLive} P2:${lockedPlan.sellPhase2} P3:${lockedPlan.sellPhase3} P4:${lockedPlan.sellPhase4 || 0} List:${lockedPlan.sellListing}`,
+              });
+            }
           }
+        } catch (err) {
+          console.error('Sell plan DB sync error:', err);
+        } finally {
+          setChainRefreshNonce((n) => n + 1);
         }
-        setChainRefreshNonce((n) => n + 1);
       })();
       return lockedPlan;
     });
@@ -782,10 +879,13 @@ export default function App() {
       // Self-buy: add newly purchased tokens to connected wallet's portfolio + Elite +3% locked bonus
       const newHeld = prev.tokensHeld + purchasedTokens;
       const max10PctLive = Math.floor(newHeld * 0.10);
-      const remaining = Math.max(0, newHeld - max10PctLive);
+      const min10PctDex =
+        newHeld >= 10 ? Math.max(1, Math.ceil(newHeld * 0.10)) : newHeld > 0 ? 1 : 0;
+      const futureRemaining = Math.max(0, newHeld - max10PctLive - min10PctDex);
       const updatedBonusLocked = Number(((prev.bonusTokensLocked ?? 0) + (meta?.eliteBonusTokens ?? 0)).toFixed(4));
-      const defP2 = curPhase < 1 ? Math.round(newHeld * 0.20) : 0;
-      const defP3 = curPhase < 2 ? Math.round(newHeld * 0.30) : 0;
+      const defP2 = curPhase < 1 ? Math.min(futureRemaining, Math.round(futureRemaining * 0.35)) : 0;
+      const defP3 = curPhase < 2 ? Math.min(Math.max(0, futureRemaining - defP2), Math.round(futureRemaining * 0.35)) : 0;
+      const defP4 = curPhase < 3 ? Math.max(0, futureRemaining - defP2 - defP3) : 0;
       const updated: SellPlan = {
         ...prev,
         tokensHeld: newHeld,
@@ -806,14 +906,18 @@ export default function App() {
         sellPhase3: prev.planLocked
           ? updatedP3AfterDirect
           : curPhase < 2
-          ? Math.min(defP3, Math.max(0, remaining - defP2))
+          ? defP3
           : updatedP3AfterDirect,
         sellPhase4: prev.planLocked
           ? updatedP4AfterDirect
           : curPhase < 3
-          ? Math.max(0, remaining - defP2 - Math.min(defP3, Math.max(0, remaining - defP2)))
+          ? defP4
           : updatedP4AfterDirect,
-        sellListing: prev.planLocked ? prev.sellListing : curPhase >= 3 ? remaining : 0,
+        sellListing: prev.planLocked
+          ? prev.sellListing
+          : curPhase >= 3
+          ? Math.max(min10PctDex, newHeld - max10PctLive)
+          : min10PctDex,
         directSoldLive: (prev.directSoldLive ?? 0) + (curPhase === 0 ? sellerSoldInPhase : 0),
         directSoldPhase2: (prev.directSoldPhase2 ?? 0) + (curPhase === 1 ? sellerSoldInPhase : 0),
         directSoldPhase3: (prev.directSoldPhase3 ?? 0) + (curPhase === 2 ? sellerSoldInPhase : 0),
@@ -988,6 +1092,85 @@ export default function App() {
     })();
   };
 
+  // Merge PostgreSQL publicStats with Live BSC On-Chain Sales Breakdown + FIFO Queue Orders
+  const effectivePublicStats = useMemo<PublicPresaleStats | null>(() => {
+    if (!publicStats && !onChainSales && !onChainFifo) return null;
+
+    const basePhaseSummaries = publicStats?.phaseSummaries || {};
+    const mergedSummaries: Record<number, PublicPhaseSummary> = {};
+
+    for (let pid = 0; pid <= 4; pid++) {
+      const dbSum = basePhaseSummaries[pid];
+      const chainPhase = pid < 4 ? onChainSales?.phases?.find((p) => p.phase === pid) : undefined;
+      const chainFifoList = pid < 4 && onChainFifo?.loaded ? onChainFifo.ordersByPhase[pid] || [] : [];
+
+      const capUBTC =
+        chainPhase?.companyCapUBTC ||
+        (pid < 4 ? PHASES[pid]?.tokensAllocated || 0 : 1_000_000);
+      const companySold = Math.max(dbSum?.tokensSold || 0, chainPhase?.companySoldUBTC || 0);
+      const userSold = chainPhase?.userSoldUBTC || 0;
+      const remainingSupply = pid < 4 ? Math.max(0, capUBTC - companySold) : capUBTC;
+
+      const fifoOrders =
+        chainFifoList.length > 0
+          ? chainFifoList.map((o) => ({
+              id: o.id,
+              orderNumber: o.orderNumber,
+              wallet: o.wallet,
+              amount: o.amount,
+              phaseId: o.phaseId,
+              price: o.price,
+              timestamp: o.timestamp,
+              isUser: o.isUser,
+              status: o.status,
+              tokensFilled: o.tokensFilled,
+            }))
+          : dbSum?.fifoOrders || [];
+
+      const queuedInitialFromChain = chainFifoList.reduce((sum, o) => sum + o.amount, 0);
+      const queuedTokens = Math.max(
+        dbSum?.queuedTokens || 0,
+        chainPhase?.userQueuedRemainingUBTC || 0,
+        queuedInitialFromChain
+      );
+      const filledFromChainOrders = chainFifoList.reduce((sum, o) => sum + (o.tokensFilled || 0), 0);
+      const filledTokens = Math.max(
+        dbSum?.filledTokens || 0,
+        userSold,
+        filledFromChainOrders
+      );
+      const raisedUSD = Math.max(
+        dbSum?.raisedUSD || 0,
+        (chainPhase?.companyRaisedUSDT || 0) + (chainPhase?.userSalesUSDT || 0)
+      );
+
+      mergedSummaries[pid] = {
+        phaseId: pid,
+        tokensSold: companySold,
+        raisedUSD,
+        queuedTokens,
+        filledTokens,
+        companyCapUBTC: capUBTC,
+        userSoldUBTC: userSold,
+        remainingSupplyUBTC: remainingSupply,
+        fifoOrders,
+      };
+    }
+
+    const chainTotalTurnover =
+      (onChainSales?.companyRaisedTotalUSDT || 0) + (onChainSales?.userSalesTotalUSDT || 0);
+
+    return {
+      totalTurnoverUSD: Math.max(publicStats?.totalTurnoverUSD || 0, chainTotalTurnover),
+      totalHolders: Math.max(
+        publicStats?.totalHolders || 0,
+        Object.values(mergedSummaries).some((s) => s.fifoOrders.length > 0) ? 1 : 0
+      ),
+      phaseSummaries: mergedSummaries,
+      recentPurchases: publicStats?.recentPurchases || [],
+    };
+  }, [publicStats, onChainSales, onChainFifo]);
+
   // Helper to render screen content
   const renderScreenContent = (screenId: ScreenId) => {
     switch (screenId) {
@@ -1015,7 +1198,7 @@ export default function App() {
             usdtBalance={usdtBalance}
             zusdBalance={zusdBalance}
             userProfile={userProfile}
-            publicStats={publicStats}
+            publicStats={effectivePublicStats}
             mlmMembers={mlmLiveMembers}
             mlmClaimableUSD={mlmBonusClaimableUSD}
             rewardsStatus={rewardsStatus}
@@ -1038,7 +1221,7 @@ export default function App() {
             firebaseUser={firebaseUser}
             globalConfig={globalConfig}
             routerState={routerState}
-            publicStats={publicStats}
+            publicStats={effectivePublicStats}
             directSales={directSales}
             onChainUpdated={() => setChainRefreshNonce((n) => n + 1)}
             onToggleWallet={handleToggleWallet}
@@ -1084,7 +1267,7 @@ export default function App() {
           <ScreenInsights
             onOpenBuy={() => setBuyModalOpen(true)}
             onOpenPlan={() => setPlanModalOpen(true)}
-            recentPurchases={publicStats?.recentPurchases || []}
+            recentPurchases={effectivePublicStats?.recentPurchases || []}
           />
         );
       case 'profile':
@@ -1182,7 +1365,7 @@ export default function App() {
       <BlockchainTrack
         curPhase={curPhase}
         chainId={globalConfig.chainId}
-        publicStats={publicStats}
+        publicStats={effectivePublicStats}
       />
 
       {/* Desktop App Control Bar */}

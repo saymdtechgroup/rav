@@ -83,6 +83,40 @@ function mapRowToSellPlan(row: typeof sellPlans.$inferSelect): SellPlan {
   };
 }
 
+export function getMinDexListingRequired(tokensHeld: number): number {
+  const held = Math.max(0, Number(tokensHeld) || 0);
+  if (held <= 0) return 0;
+  if (held < 10) return Math.min(held, 1);
+  return Math.max(1, Math.ceil(held * 0.10));
+}
+
+export function validateSellPlanLockRules(plan: SellPlan): void {
+  const tokensHeld = nonNegNum(plan.tokensHeld, 1_000_000_000);
+  if (tokensHeld <= 0) {
+    throw new Error('Buy uBTC tokens before locking a Sell Plan.');
+  }
+  const boughtPhase = Math.max(0, Math.min(3, Math.floor(Number(plan.boughtPhase) || 0)));
+  const maxLive = Math.floor(tokensHeld * 0.10);
+  const minDex = getMinDexListingRequired(tokensHeld);
+
+  const nLive = nonNegNum(plan.sellLive);
+  const nP2 = boughtPhase < 1 ? nonNegNum(plan.sellPhase2) : 0;
+  const nP3 = boughtPhase < 2 ? nonNegNum(plan.sellPhase3) : 0;
+  const nP4 = boughtPhase < 3 ? nonNegNum(plan.sellPhase4) : 0;
+  const nList = nonNegNum(plan.sellListing);
+
+  if (nLive > maxLive) {
+    throw new Error(`Live Phase Sale cannot exceed 10% (${maxLive.toLocaleString('en-US')} uBTC).`);
+  }
+  if (nList < minDex) {
+    throw new Error(`Compulsory DEX Listing Rule: Minimum 10% (${minDex.toLocaleString('en-US')} uBTC) or more must be allocated to DEX Listing.`);
+  }
+  const totalAssigned = nLive + nP2 + nP3 + nP4 + nList;
+  if (totalAssigned > tokensHeld + 0.0001) {
+    throw new Error(`Total allocated (${totalAssigned}) exceeds tokens held (${tokensHeld}).`);
+  }
+}
+
 function sanitizeSellPlan(plan: SellPlan, walletAddress = '') {
   const tokensHeld = nonNegNum(plan.tokensHeld, 1_000_000_000);
   const maxLive = Math.floor(tokensHeld * 0.10);

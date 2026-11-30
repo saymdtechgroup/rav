@@ -91,6 +91,9 @@ export interface RouterMlmRulesStatus {
 const ROUTER_TRACKER_ABI = [
   'function getAdminSalesTracker() view returns (uint8 activePhase, uint256 companySoldTotalUBTC, uint256 userSoldTotalUBTC, uint256 companyRaisedTotalUSDT, uint256 userSalesTotalUSDT, uint256 referralPaidTotalUSDT, uint256 poolUSDT)',
   'function getPhaseBreakdown(uint8 phase) view returns (uint256 priceUSD18, uint256 companyCapUBTC, uint256 companySoldUBTC, uint256 userQueuedRemainingUBTC, uint256 userSoldUBTC, uint256 companyRaisedUSDT, uint256 userSalesUSDT, uint256 totalVolumeUSDT)',
+  'function getPhaseQueueLength(uint8 phase) view returns (uint256)',
+  'function phaseHeadIndex(uint8 phase) view returns (uint256)',
+  'function phaseQueue(uint8 phase, uint256 index) view returns (uint256 serialNumber, address seller, uint256 initialAmount, uint256 remainingAmount, uint64 lockedAt)',
   'function getMlmRules() view returns (bool enabled, uint256 minBuy18, uint256 minSelfInvest18, uint256 l1Bps, bool onFullVolume)',
   'function setMlmRules(bool _mlmEnabled, uint256 _minBuyUSD18, uint256 _minSelfInvestForMLMUSD18, uint256 _l1ReferralBps, bool _l1CommissionOnFullVolume) external',
 ];
@@ -664,6 +667,148 @@ export async function fetchRouterSalesAnalytics(params: {
           ? err.message
           : 'Unable to read Router tracker data — deploy the latest uBTCPresaleRouter.sol.',
     };
+  }
+}
+
+export interface OnChainFifoOrder {
+  id: string;
+  orderNumber: number;
+  sellerAddress: string;
+  wallet: string;
+  amount: number;
+  remainingAmount: number;
+  phaseId: number;
+  price: number;
+  timestamp: string;
+  isUser: boolean;
+  status: 'queued' | 'filling' | 'filled';
+  tokensFilled: number;
+}
+
+export interface OnChainFifoSnapshot {
+  loaded: boolean;
+  ordersByPhase: Record<number, OnChainFifoOrder[]>;
+  queueLengthByPhase: Record<number, number>;
+  headIndexByPhase: Record<number, number>;
+}
+
+const ONCHAIN_PHASE_PRICES = [0.5, 2.5, 12.5, 62.5];
+
+function maskAddressShort(addr: string): string {
+  const clean = String(addr || '').trim();
+  if (clean.length <= 12) return clean;
+  return `${clean.slice(0, 6)}…${clean.slice(-4)}`;
+}
+
+export async function fetchOnChainFifoQueues(params: {
+  chainId: number;
+  presaleContract: string;
+  viewerWallet?: string;
+  maxPerPhase?: number;
+}): Promise<OnChainFifoSnapshot> {
+  const empty: OnChainFifoSnapshot = {
+    loaded: false,
+    ordersByPhase: { 0: [], 1: [], 2: [], 3: [] },
+    queueLengthByPhase: { 0: 0, 1: 0, 2: 0, 3: 0 },
+    headIndexByPhase: { 0: 0, 1: 0, 2: 0, 3: 0 },
+  };
+
+  if (!isValidEvmAddress(params.presaleContract)) {
+    return empty;
+  }
+
+  const activeChainId = params.chainId === 97 ? 97 : 56;
+  const routerAddr = params.presaleContract.trim();
+  const viewerLower = isValidEvmAddress(params.viewerWallet || '')
+    ? String(params.viewerWallet).trim().toLowerCase()
+    : '';
+  const limitPerPhase = Math.max(10, Math.min(200, params.maxPerPhase ?? 100));
+
+  try {
+    const ordersByPhase: Record<number, OnChainFifoOrder[]> = { 0: [], 1: [], 2: [], 3: [] };
+    const queueLengthByPhase: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0 };
+    const headIndexByPhase: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0 };
+
+    await Promise.all(
+      [0, 1, 2, 3].map(async (phase) => {
+        const lenData = routerTrackerIface.encodeFunctionData('getPhaseQueueLength', [phase]);
+        const headData = routerTrackerIface.encodeFunctionData('phaseHeadIndex', [phase]);
+        const [lenCall, headCall] = await Promise.all([
+          rpcCallWithFallback(activeChainId, 'eth_call', [{ to: routerAddr, data: lenData }, 'latest']),
+          rpcCallWithFallback(activeChainId, 'eth_call', [{ to: routerAddr, data: headData }, 'latest']),
+        ]);
+
+        const qLen = Number(routerTrackerIface.decodeFunctionResult('getPhaseQueueLength', lenCall.result)[0] || 0);
+        const headIdx = Number(routerTrackerIface.decodeFunctionResult('phaseHeadIndex', headCall.result)[0] || 0);
+        queueLengthByPhase[phase] = qLen;
+        headIndexByPhase[phase] = headIdx;
+
+        if (qLen <= 0) return;
+
+        const startIdx = qLen <= limitPerPhase ? 0 : Math.max(0, Math.min(headIdx, qLen - limitPerPhase));
+        const endIdx = Math.min(qLen, startIdx + limitPerPhase);
+        const indices: number[] = [];
+        for (let idx = startIdx; idx < endIdx; idx += 1) {
+          indices.push(idx);
+        }
+
+        const rows = await Promise.all(
+          indices.map(async (idx) => {
+            const qData = routerTrackerIface.encodeFunctionData('phaseQueue', [phase, idx]);
+            const { result: qHex } = await rpcCallWithFallback(activeChainId, 'eth_call', [
+              { to: routerAddr, data: qData },
+              'latest',
+            ]);
+            const dec = routerTrackerIface.decodeFunctionResult('phaseQueue', qHex);
+            const serialNumber = Number(dec[0] || idx + 1);
+            const sellerAddress = String(dec[1] || '');
+            const initialAmount = formatBigIntUnits(BigInt(dec[2] || 0), 18, 4);
+            const remainingAmount = formatBigIntUnits(BigInt(dec[3] || 0), 18, 4);
+            const lockedSec = Number(dec[4] || 0);
+            const tokensFilled = Math.max(0, Number((initialAmount - remainingAmount).toFixed(4)));
+            const isUser = Boolean(viewerLower && sellerAddress.toLowerCase() === viewerLower);
+
+            let status: OnChainFifoOrder['status'] = 'queued';
+            if (initialAmount > 0 && remainingAmount <= 0.0001) {
+              status = 'filled';
+            } else if (tokensFilled > 0 || idx === headIdx) {
+              status = tokensFilled > 0 ? 'filling' : 'queued';
+            }
+
+            const dateStr =
+              lockedSec > 0
+                ? new Date(lockedSec * 1000).toISOString().replace('T', ' ').substring(0, 16)
+                : `On-Chain Slot #${serialNumber}`;
+
+            return {
+              id: `onchain-p${phase}-s${serialNumber}`,
+              orderNumber: serialNumber,
+              sellerAddress,
+              wallet: maskAddressShort(sellerAddress),
+              amount: initialAmount,
+              remainingAmount,
+              phaseId: phase,
+              price: ONCHAIN_PHASE_PRICES[phase] || 0.5,
+              timestamp: dateStr,
+              isUser,
+              status,
+              tokensFilled,
+            };
+          })
+        );
+
+        ordersByPhase[phase] = rows.filter((r) => r.amount > 0);
+      })
+    );
+
+    return {
+      loaded: true,
+      ordersByPhase,
+      queueLengthByPhase,
+      headIndexByPhase,
+    };
+  } catch {
+    return empty;
   }
 }
 

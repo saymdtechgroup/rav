@@ -89,11 +89,23 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
     return { name: 'Live Listing', price: effectiveListingPrice, targetRaise: 312500000 };
   }, [selectedPhase, effectiveListingPrice]);
 
-  // User's queued tokens in each phase
-  const liveTokens = sellPlan.sellLive ?? Math.round(sellPlan.tokensHeld * 0.1);
-  const p2Tokens = sellPlan.sellPhase2 ?? 0;
-  const p3Tokens = sellPlan.sellPhase3 ?? 0;
-  const p4Tokens = sellPlan.sellPhase4 ?? 0;
+  // User's queued tokens in each phase (combines local/DB plan with live on-chain Router escrow state)
+  const liveTokens = Math.max(
+    sellPlan.sellLive ?? 0,
+    routerState?.loaded ? routerState.phases[0]?.initialInOrder || 0 : 0
+  );
+  const p2Tokens = Math.max(
+    sellPlan.sellPhase2 ?? 0,
+    routerState?.loaded ? routerState.phases[1]?.initialInOrder || 0 : 0
+  );
+  const p3Tokens = Math.max(
+    sellPlan.sellPhase3 ?? 0,
+    routerState?.loaded ? routerState.phases[2]?.initialInOrder || 0 : 0
+  );
+  const p4Tokens = Math.max(
+    sellPlan.sellPhase4 ?? 0,
+    routerState?.loaded ? routerState.phases[3]?.initialInOrder || 0 : 0
+  );
   const listTokens = sellPlan.sellListing ?? 0;
 
   const userTokensInPhase = useMemo(() => {
@@ -104,14 +116,18 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
     return listTokens;
   }, [selectedPhase, liveTokens, p2Tokens, p3Tokens, p4Tokens, listTokens]);
 
-  // Helper to get user's real rank from PostgreSQL publicStats
+  // Helper to get user's real rank from merged BSC/DB publicStats or direct routerState
   const getPhaseRank = (phaseId: number): number | null => {
     const list = publicStats?.phaseSummaries?.[phaseId]?.fifoOrders || [];
     const found = list.find((o) => o.isUser);
-    return found ? found.orderNumber : null;
+    if (found) return found.orderNumber;
+    if (routerState?.loaded && phaseId < 4 && (routerState.phases[phaseId]?.serialNumber || 0) > 0) {
+      return routerState.phases[phaseId].serialNumber;
+    }
+    return null;
   };
 
-  // Real per-phase FIFO queue strictly from PostgreSQL ledger
+  // Real per-phase FIFO queue (merged live on-chain + PostgreSQL)
   const orders: FIFOOrder[] = useMemo(() => {
     return publicStats?.phaseSummaries?.[selectedPhase]?.fifoOrders || [];
   }, [publicStats, selectedPhase]);
@@ -122,7 +138,12 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
 
   // Calculate tokens ahead of user
   const tokensAheadOfUser = useMemo(() => {
-    if (userOrderIndex <= 0) return 0;
+    if (userOrderIndex <= 0) {
+      if (routerState?.loaded && selectedPhase < 4) {
+        return routerState.phases[selectedPhase]?.tokensAhead || 0;
+      }
+      return 0;
+    }
     let sumAhead = 0;
     for (let i = 0; i < userOrderIndex; i++) {
       const ord = orders[i];
@@ -130,15 +151,25 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
       sumAhead += remainingInOrder;
     }
     return sumAhead;
-  }, [orders, userOrderIndex]);
+  }, [orders, userOrderIndex, routerState, selectedPhase]);
+
+  const phaseSummary = publicStats?.phaseSummaries?.[selectedPhase];
+  const phaseFreshCap =
+    phaseSummary?.companyCapUBTC ||
+    (selectedPhase < 4 ? PHASES[selectedPhase]?.tokensAllocated || 0 : 1_000_000);
+  const phaseFreshSold = phaseSummary?.tokensSold || 0;
+  const phaseFreshLeft =
+    phaseSummary?.remainingSupplyUBTC ?? Math.max(0, phaseFreshCap - phaseFreshSold);
 
   const totalTokensOnSale = useMemo(() => {
-    return orders.reduce((acc, o) => acc + o.amount, 0);
-  }, [orders]);
+    const orderSum = orders.reduce((acc, o) => acc + o.amount, 0);
+    return Math.max(orderSum, phaseSummary?.queuedTokens || 0);
+  }, [orders, phaseSummary]);
 
   const totalSoldSoFar = useMemo(() => {
-    return orders.reduce((acc, o) => acc + (o.tokensFilled || 0), 0);
-  }, [orders]);
+    const orderFilled = orders.reduce((acc, o) => acc + (o.tokensFilled || 0), 0);
+    return Math.max(orderFilled, phaseSummary?.filledTokens || 0);
+  }, [orders, phaseSummary]);
 
   const totalUSDVolume = totalTokensOnSale * currentPhaseInfo.price;
   const progressPct = totalTokensOnSale > 0 ? Math.min(100, Math.round((totalSoldSoFar / totalTokensOnSale) * 100)) : 0;
@@ -438,6 +469,24 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
             />
           </div>
         </div>
+
+        {/* Live Phase Treasury Supply (Sold vs Remaining) */}
+        {selectedPhase < 4 && (
+          <div className="mt-3 pt-2.5 border-t border-[#1d3a4c]/70 grid grid-cols-3 gap-2 text-center text-[11px] font-mono">
+            <div className="bg-[#081826] rounded-xl py-1.5 px-2 border border-[#1d3a4c]/60">
+              <span className="text-[#8fb0b8] block text-[10px] font-sans">Phase Fresh Cap</span>
+              <b className="text-white">{phaseFreshCap.toLocaleString('en-US')}</b>
+            </div>
+            <div className="bg-[#081826] rounded-xl py-1.5 px-2 border border-[#34e0a1]/30">
+              <span className="text-[#8fb0b8] block text-[10px] font-sans">Tokens Sold</span>
+              <b className="text-[#34e0a1]">{phaseFreshSold.toLocaleString('en-US')} uBTC</b>
+            </div>
+            <div className="bg-[#081826] rounded-xl py-1.5 px-2 border border-[#3ddbd0]/30">
+              <span className="text-[#8fb0b8] block text-[10px] font-sans">Remaining Left</span>
+              <b className="text-[#3ddbd0]">{phaseFreshLeft.toLocaleString('en-US')} uBTC</b>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* "Your FIFO Turn & Rank" Hero Card */}
@@ -456,6 +505,8 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
                 </span>
               ) : userOrder ? (
                 <span>Slot #{userOrder.orderNumber} in Global Line</span>
+              ) : getPhaseRank(selectedPhase) ? (
+                <span>Slot #{getPhaseRank(selectedPhase)} in Global Line</span>
               ) : (
                 <span className="text-[#8fb0b8]">Not Queued in {currentPhaseInfo.name}</span>
               )}

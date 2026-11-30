@@ -19,6 +19,7 @@ import {
   recordTransactionInSql,
   savePresaleConfigInSql,
   saveSellPlanInSql,
+  validateSellPlanLockRules,
 } from './src/db/presaleRepo.ts';
 import {
   claimRewardInSql,
@@ -179,6 +180,9 @@ app.put('/api/sell-plan', requireAuth, async (req: AuthRequest, res: Response) =
       }
 
       const lockingNow = Boolean(incomingPlan.planLocked) && !existing?.planLocked;
+      if (lockingNow) {
+        validateSellPlanLockRules(incomingPlan);
+      }
       const totalQueueP1To4 =
         (Number(incomingPlan.sellLive) || 0) +
         (Number(incomingPlan.sellPhase2) || 0) +
