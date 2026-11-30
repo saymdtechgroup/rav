@@ -1,5 +1,5 @@
 import { BrowserProvider, Contract, Interface, type Eip1193Provider } from 'ethers';
-import { getActiveWalletProvider } from './walletProviders';
+import { getActiveWalletProvider, switchOrAddBscNetwork } from './walletProviders';
 
 export interface BscReserveTelemetry {
   networkLabel: string;
@@ -773,50 +773,7 @@ async function getConnectedEthersSigner(chainId: number) {
   }
 
   const targetChainId = chainId === 97 ? 97 : 56;
-  const targetHex = targetChainId === 97 ? '0x61' : '0x38';
-
-  let currentChainHex = '';
-  try {
-    const rawChain = await eth.request({ method: 'eth_chainId' });
-    currentChainHex = String(rawChain || '').toLowerCase();
-  } catch {
-    currentChainHex = '';
-  }
-
-  const alreadyOnTarget =
-    currentChainHex === targetHex ||
-    currentChainHex === String(targetChainId) ||
-    Number.parseInt(currentChainHex, 16) === targetChainId;
-
-  if (!alreadyOnTarget) {
-    try {
-      await eth.request({
-        method: 'wallet_switchEthereumChain',
-        params: [{ chainId: targetHex }],
-      });
-    } catch (switchErr) {
-      const code = (switchErr as { code?: number })?.code;
-      if (code === 4001) {
-        throw new Error('Network switch cancelled by user.');
-      }
-      if (code === 4902 && targetChainId === 56) {
-        await eth.request({
-          method: 'wallet_addEthereumChain',
-          params: [
-            {
-              chainId: '0x38',
-              chainName: 'BNB Smart Chain Mainnet',
-              nativeCurrency: { name: 'BNB', symbol: 'BNB', decimals: 18 },
-              rpcUrls: ['https://bsc-dataseed.binance.org/'],
-              blockExplorerUrls: ['https://bscscan.com'],
-            },
-          ],
-        });
-      } else {
-        throw new Error(extractReadableEvmError(switchErr, 'Please switch your wallet network to BNB Smart Chain (BSC).'));
-      }
-    }
-  }
+  await switchOrAddBscNetwork(eth, targetChainId);
 
   const provider = new BrowserProvider(eth as unknown as Eip1193Provider);
   await provider.send('eth_requestAccounts', []);

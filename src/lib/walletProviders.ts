@@ -294,38 +294,75 @@ export async function switchOrAddBscNetwork(
   targetChainId: number = 56
 ): Promise<number> {
   const isTestnet = targetChainId === 97;
+  const targetNum = isTestnet ? 97 : 56;
   const hexChainId = isTestnet ? '0x61' : '0x38';
+
+  try {
+    const rawChain = (await provider.request({ method: 'eth_chainId' })) as string | number;
+    const currentNum = typeof rawChain === 'string' && !rawChain.startsWith('0x')
+      ? Number(rawChain)
+      : Number(rawChain);
+    if (currentNum === targetNum) {
+      return targetNum;
+    }
+  } catch {
+    // proceed to switch
+  }
 
   try {
     await provider.request({
       method: 'wallet_switchEthereumChain',
       params: [{ chainId: hexChainId }],
     });
-    return isTestnet ? 97 : 56;
+    return targetNum;
   } catch (err) {
-    const code = (err as { code?: number })?.code;
-    if (code === 4902) {
-      await provider.request({
-        method: 'wallet_addEthereumChain',
-        params: [
-          isTestnet
-            ? {
-                chainId: '0x61',
-                chainName: 'BNB Smart Chain Testnet',
-                nativeCurrency: { name: 'tBNB', symbol: 'tBNB', decimals: 18 },
-                rpcUrls: ['https://data-seed-prebsc-1-s1.binance.org:8545/'],
-                blockExplorerUrls: ['https://testnet.bscscan.com'],
-              }
-            : {
-                chainId: '0x38',
-                chainName: 'BNB Smart Chain Mainnet',
-                nativeCurrency: { name: 'BNB', symbol: 'BNB', decimals: 18 },
-                rpcUrls: ['https://bsc-dataseed.binance.org/'],
-                blockExplorerUrls: ['https://bscscan.com'],
-              },
-        ],
-      });
-      return isTestnet ? 97 : 56;
+    const anyErr = err as { code?: number; message?: string; error?: { code?: number; message?: string } };
+    const code = anyErr?.code ?? anyErr?.error?.code;
+    const msg = String(anyErr?.message || anyErr?.error?.message || '').toLowerCase();
+    if (code === 4001 || msg.includes('user rejected') || msg.includes('user denied')) {
+      throw new Error('Network switch cancelled in wallet.');
+    }
+
+    const shouldTryAdd =
+      code === 4902 ||
+      code === -32603 ||
+      msg.includes('unrecognized chain') ||
+      msg.includes('unknown chain') ||
+      msg.includes('try adding') ||
+      msg.includes('not added');
+
+    if (shouldTryAdd) {
+      try {
+        await provider.request({
+          method: 'wallet_addEthereumChain',
+          params: [
+            isTestnet
+              ? {
+                  chainId: '0x61',
+                  chainName: 'BNB Smart Chain Testnet',
+                  nativeCurrency: { name: 'tBNB', symbol: 'tBNB', decimals: 18 },
+                  rpcUrls: ['https://data-seed-prebsc-1-s1.binance.org:8545/'],
+                  blockExplorerUrls: ['https://testnet.bscscan.com'],
+                }
+              : {
+                  chainId: '0x38',
+                  chainName: 'BNB Smart Chain Mainnet',
+                  nativeCurrency: { name: 'BNB', symbol: 'BNB', decimals: 18 },
+                  rpcUrls: ['https://bsc-dataseed.binance.org/'],
+                  blockExplorerUrls: ['https://bscscan.com'],
+                },
+          ],
+        });
+        return targetNum;
+      } catch (addErr) {
+        const addMsg = String((addErr as { message?: string })?.message || '').toLowerCase();
+        if (addMsg.includes('unrecognized chain') || addMsg.includes('unsupported')) {
+          throw new Error(
+            'Trust Wallet browser needs manual network switch: tap the top-right (⋯) menu -> EVM Network -> select BNB Smart Chain.'
+          );
+        }
+        throw addErr;
+      }
     }
     throw err;
   }
