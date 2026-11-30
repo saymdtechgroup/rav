@@ -316,9 +316,24 @@ export async function switchOrAddBscNetwork(
     });
     return targetNum;
   } catch (err) {
-    const anyErr = err as { code?: number; message?: string; error?: { code?: number; message?: string } };
-    const code = anyErr?.code ?? anyErr?.error?.code;
-    const msg = String(anyErr?.message || anyErr?.error?.message || '').toLowerCase();
+    const anyErr = err as {
+      code?: number;
+      message?: string;
+      error?: { code?: number; message?: string };
+      info?: { error?: { code?: number; message?: string } };
+      data?: { message?: string };
+    };
+    const code = anyErr?.code ?? anyErr?.error?.code ?? anyErr?.info?.error?.code;
+    const rawMsg = String(
+      anyErr?.message || anyErr?.error?.message || anyErr?.info?.error?.message || anyErr?.data?.message || ''
+    );
+    let serialized = '';
+    try {
+      serialized = JSON.stringify(err) || '';
+    } catch {
+      serialized = '';
+    }
+    const msg = `${rawMsg} ${serialized}`.toLowerCase();
     if (code === 4001 || msg.includes('user rejected') || msg.includes('user denied')) {
       throw new Error('Network switch cancelled in wallet.');
     }
@@ -326,6 +341,7 @@ export async function switchOrAddBscNetwork(
     const shouldTryAdd =
       code === 4902 ||
       code === -32603 ||
+      msg.includes('4902') ||
       msg.includes('unrecognized chain') ||
       msg.includes('unknown chain') ||
       msg.includes('try adding') ||
