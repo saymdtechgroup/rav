@@ -775,29 +775,46 @@ async function getConnectedEthersSigner(chainId: number) {
   const targetChainId = chainId === 97 ? 97 : 56;
   const targetHex = targetChainId === 97 ? '0x61' : '0x38';
 
+  let currentChainHex = '';
   try {
-    await eth.request({
-      method: 'wallet_switchEthereumChain',
-      params: [{ chainId: targetHex }],
-    });
-  } catch (switchErr) {
-    const code = (switchErr as { code?: number })?.code;
-    if (code === 4001) {
-      throw new Error('Network switch cancelled by user.');
-    }
-    if (code === 4902 && targetChainId === 56) {
+    const rawChain = await eth.request({ method: 'eth_chainId' });
+    currentChainHex = String(rawChain || '').toLowerCase();
+  } catch {
+    currentChainHex = '';
+  }
+
+  const alreadyOnTarget =
+    currentChainHex === targetHex ||
+    currentChainHex === String(targetChainId) ||
+    Number.parseInt(currentChainHex, 16) === targetChainId;
+
+  if (!alreadyOnTarget) {
+    try {
       await eth.request({
-        method: 'wallet_addEthereumChain',
-        params: [
-          {
-            chainId: '0x38',
-            chainName: 'BNB Smart Chain Mainnet',
-            nativeCurrency: { name: 'BNB', symbol: 'BNB', decimals: 18 },
-            rpcUrls: ['https://bsc-dataseed.binance.org/'],
-            blockExplorerUrls: ['https://bscscan.com'],
-          },
-        ],
+        method: 'wallet_switchEthereumChain',
+        params: [{ chainId: targetHex }],
       });
+    } catch (switchErr) {
+      const code = (switchErr as { code?: number })?.code;
+      if (code === 4001) {
+        throw new Error('Network switch cancelled by user.');
+      }
+      if (code === 4902 && targetChainId === 56) {
+        await eth.request({
+          method: 'wallet_addEthereumChain',
+          params: [
+            {
+              chainId: '0x38',
+              chainName: 'BNB Smart Chain Mainnet',
+              nativeCurrency: { name: 'BNB', symbol: 'BNB', decimals: 18 },
+              rpcUrls: ['https://bsc-dataseed.binance.org/'],
+              blockExplorerUrls: ['https://bscscan.com'],
+            },
+          ],
+        });
+      } else {
+        throw new Error(extractReadableEvmError(switchErr, 'Please switch your wallet network to BNB Smart Chain (BSC).'));
+      }
     }
   }
 
@@ -816,14 +833,72 @@ function toRawUnits(amount: number, decimals: number): bigint {
   return BigInt(wholePart || '0') * (BigInt(10) ** BigInt(safeDec)) + BigInt(paddedFrac || '0');
 }
 
+async function waitForAllowanceSync(
+  chainId: number,
+  tokenAddr: string,
+  ownerAddr: string,
+  spenderAddr: string,
+  requiredRaw: bigint
+): Promise<boolean> {
+  for (let i = 0; i < 6; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    try {
+      const current = await callErc20Allowance(chainId, tokenAddr, ownerAddr, spenderAddr);
+      if (current >= requiredRaw) {
+        // Give wallet provider's internal RPC node a brief extra beat to sync the mined approval block
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        return true;
+      }
+    } catch {
+      // retry polling
+    }
+  }
+  return false;
+}
+
 function extractReadableEvmError(err: unknown, fallback: string): string {
   if (!err) return fallback;
-  const anyErr = err as { shortMessage?: string; reason?: string; message?: string; info?: { error?: { message?: string } } };
-  const msg = anyErr.reason || anyErr.shortMessage || anyErr.info?.error?.message || anyErr.message || fallback;
-  if (msg.toLowerCase().includes('user rejected') || msg.toLowerCase().includes('user denied')) {
+  if (typeof err === 'string') {
+    const lower = err.toLowerCase();
+    if (lower.includes('user rejected') || lower.includes('user denied') || lower.includes('cancelled')) {
+      return 'Transaction cancelled in wallet.';
+    }
+    return err.trim() || fallback;
+  }
+  const anyErr = err as {
+    code?: number | string;
+    shortMessage?: string;
+    reason?: string;
+    message?: string;
+    data?: { message?: string };
+    error?: { message?: string; data?: { message?: string } };
+    cause?: { message?: string; shortMessage?: string; reason?: string };
+    info?: { error?: { message?: string; data?: { message?: string } } };
+  };
+  if (anyErr.code === 4001 || anyErr.code === 'ACTION_REJECTED') {
     return 'Transaction cancelled in wallet.';
   }
-  return msg;
+  const msg =
+    anyErr.reason ||
+    anyErr.shortMessage ||
+    anyErr.info?.error?.data?.message ||
+    anyErr.info?.error?.message ||
+    anyErr.error?.data?.message ||
+    anyErr.error?.message ||
+    anyErr.data?.message ||
+    anyErr.cause?.reason ||
+    anyErr.cause?.shortMessage ||
+    anyErr.cause?.message ||
+    anyErr.message ||
+    fallback;
+  const lower = String(msg).toLowerCase();
+  if (lower.includes('user rejected') || lower.includes('user denied')) {
+    return 'Transaction cancelled in wallet.';
+  }
+  if (lower.includes('insufficient funds for gas') || lower.includes('insufficient funds for intrinsic')) {
+    return 'Insufficient BNB in wallet to pay BSC network gas fee.';
+  }
+  return String(msg);
 }
 
 export async function executeRouterMlmTx(params: {
@@ -889,50 +964,74 @@ export async function executeBuyWithUSDTOnChain(params: {
     throw new Error('Enter a valid USDT amount greater than 0.');
   }
 
-  const { signer, address, chainId } = await getConnectedEthersSigner(params.chainId);
-  const routerAddr = params.presaleContract.trim();
-  const usdtAddr = params.usdtContract.trim();
-  const zeroAddr = '0x0000000000000000000000000000000000000000';
-
-  const cleanDirectSeller =
-    params.directSeller && isValidEvmAddress(params.directSeller) && params.directSeller.toLowerCase() !== address.toLowerCase()
-      ? params.directSeller.trim()
-      : zeroAddr;
-  const cleanReferrer =
-    params.referrer && isValidEvmAddress(params.referrer) && params.referrer.toLowerCase() !== address.toLowerCase()
-      ? params.referrer.trim()
-      : zeroAddr;
-
-  const usdtDec = await callErc20Decimals(chainId, usdtAddr, 18);
-  const exactRaw = toRawUnits(params.usdtAmountUSD, usdtDec);
-  if (exactRaw <= BigInt(0)) {
-    throw new Error('Purchase amount is too small.');
-  }
-
-  const [balRaw, allowRaw] = await Promise.all([
-    callErc20Balance(chainId, usdtAddr, address),
-    callErc20Allowance(chainId, usdtAddr, address, routerAddr),
-  ]);
-
-  if (balRaw < exactRaw) {
-    const humanBal = formatBigIntUnits(balRaw, usdtDec, 2);
-    throw new Error(`Insufficient BEP-20 USDT balance in wallet ($${humanBal.toFixed(2)} available).`);
-  }
-
-  const usdtContract = new Contract(usdtAddr, ERC20_TX_ABI, signer);
-  const routerContract = new Contract(routerAddr, ROUTER_FULL_ABI, signer);
-
-  let approvalTxHash: string | undefined;
   try {
+    const { provider, signer, address, chainId } = await getConnectedEthersSigner(params.chainId);
+    const routerAddr = params.presaleContract.trim();
+    const usdtAddr = params.usdtContract.trim();
+    const zeroAddr = '0x0000000000000000000000000000000000000000';
+
+    const cleanDirectSeller =
+      params.directSeller && isValidEvmAddress(params.directSeller) && params.directSeller.toLowerCase() !== address.toLowerCase()
+        ? params.directSeller.trim()
+        : zeroAddr;
+    const cleanReferrer =
+      params.referrer && isValidEvmAddress(params.referrer) && params.referrer.toLowerCase() !== address.toLowerCase()
+        ? params.referrer.trim()
+        : zeroAddr;
+
+    const usdtDec = await callErc20Decimals(chainId, usdtAddr, 18);
+    const exactRaw = toRawUnits(params.usdtAmountUSD, usdtDec);
+    if (exactRaw <= BigInt(0)) {
+      throw new Error('Purchase amount is too small.');
+    }
+
+    const [balRaw, allowRaw, bnbBalRaw] = await Promise.all([
+      callErc20Balance(chainId, usdtAddr, address),
+      callErc20Allowance(chainId, usdtAddr, address, routerAddr),
+      provider.getBalance(address).catch(() => BigInt(1)),
+    ]);
+
+    if (bnbBalRaw < BigInt('100000000000000')) {
+      throw new Error('Insufficient BNB in wallet for BSC gas fees (need at least ~0.0003 BNB).');
+    }
+
+    if (balRaw < exactRaw) {
+      const humanBal = formatBigIntUnits(balRaw, usdtDec, 2);
+      throw new Error(`Insufficient BEP-20 USDT balance in wallet ($${humanBal.toFixed(2)} available).`);
+    }
+
+    const usdtContract = new Contract(usdtAddr, ERC20_TX_ABI, signer);
+    const routerContract = new Contract(routerAddr, ROUTER_FULL_ABI, signer);
+
+    let approvalTxHash: string | undefined;
+    let allowanceSynced = allowRaw >= exactRaw;
     if (allowRaw < exactRaw) {
       params.onProgress?.(`Step 1/2: Confirm exact ${params.usdtAmountUSD} USDT approval in your wallet…`);
       const approveTx = await usdtContract.approve(routerAddr, exactRaw);
       approvalTxHash = String(approveTx.hash);
       await approveTx.wait(1);
+      params.onProgress?.('Approval confirmed on BSC! Syncing allowance before Step 2/2…');
+      allowanceSynced = await waitForAllowanceSync(chainId, usdtAddr, address, routerAddr, exactRaw);
     }
 
     params.onProgress?.('Step 2/2: Confirm Buy uBTC transaction in your wallet…');
-    const buyTx = await routerContract.buyWithUSDT(exactRaw, cleanDirectSeller, cleanReferrer);
+    let buyTx;
+    try {
+      buyTx = await routerContract.buyWithUSDT(exactRaw, cleanDirectSeller, cleanReferrer);
+    } catch (buyErr) {
+      const msgLower = extractReadableEvmError(buyErr, '').toLowerCase();
+      if (msgLower.includes('cancelled') || msgLower.includes('rejected') || msgLower.includes('denied')) {
+        throw buyErr;
+      }
+      if (allowanceSynced) {
+        // Wallet internal RPC occasionally lags behind mined approval during eth_estimateGas; retry with explicit safe gas limit
+        buyTx = await routerContract.buyWithUSDT(exactRaw, cleanDirectSeller, cleanReferrer, {
+          gasLimit: BigInt(450000),
+        });
+      } else {
+        throw buyErr;
+      }
+    }
     const receipt = await buyTx.wait(1);
     const txHash = String(buyTx.hash);
 
@@ -1006,49 +1105,67 @@ export async function executeLockSellPlanOnChain(params: {
     throw new Error('uBTC or Presale Router contract address is missing.');
   }
 
-  const { signer, address, chainId } = await getConnectedEthersSigner(params.chainId);
-  const routerAddr = params.presaleContract.trim();
-  const ubtcAddr = params.ubtcContract.trim();
-
-  const p1 = Math.max(0, Math.floor(params.phase1Amount));
-  const p2 = Math.max(0, Math.floor(params.phase2Amount));
-  const p3 = Math.max(0, Math.floor(params.phase3Amount));
-  const p4 = Math.max(0, Math.floor(params.phase4Amount));
-  const totalWhole = p1 + p2 + p3 + p4;
-  if (totalWhole <= 0) {
-    throw new Error('Allocate at least 1 uBTC into Phase 1–4 before locking escrow on-chain.');
-  }
-
-  const p1Raw = toRawUnits(p1, 18);
-  const p2Raw = toRawUnits(p2, 18);
-  const p3Raw = toRawUnits(p3, 18);
-  const p4Raw = toRawUnits(p4, 18);
-  const totalRaw = p1Raw + p2Raw + p3Raw + p4Raw;
-
-  const [ubtcBalRaw, ubtcAllowRaw] = await Promise.all([
-    callErc20Balance(chainId, ubtcAddr, address),
-    callErc20Allowance(chainId, ubtcAddr, address, routerAddr),
-  ]);
-
-  if (ubtcBalRaw < totalRaw) {
-    const humanBal = formatBigIntUnits(ubtcBalRaw, 18, 2);
-    throw new Error(`Insufficient uBTC in wallet (${humanBal.toLocaleString('en-US')} uBTC found, ${totalWhole.toLocaleString('en-US')} needed).`);
-  }
-
-  const ubtcContract = new Contract(ubtcAddr, ERC20_TX_ABI, signer);
-  const routerContract = new Contract(routerAddr, ROUTER_FULL_ABI, signer);
-
-  let approvalTxHash: string | undefined;
   try {
+    const { signer, address, chainId } = await getConnectedEthersSigner(params.chainId);
+    const routerAddr = params.presaleContract.trim();
+    const ubtcAddr = params.ubtcContract.trim();
+
+    const p1 = Math.max(0, Math.floor(params.phase1Amount));
+    const p2 = Math.max(0, Math.floor(params.phase2Amount));
+    const p3 = Math.max(0, Math.floor(params.phase3Amount));
+    const p4 = Math.max(0, Math.floor(params.phase4Amount));
+    const totalWhole = p1 + p2 + p3 + p4;
+    if (totalWhole <= 0) {
+      throw new Error('Allocate at least 1 uBTC into Phase 1–4 before locking escrow on-chain.');
+    }
+
+    const p1Raw = toRawUnits(p1, 18);
+    const p2Raw = toRawUnits(p2, 18);
+    const p3Raw = toRawUnits(p3, 18);
+    const p4Raw = toRawUnits(p4, 18);
+    const totalRaw = p1Raw + p2Raw + p3Raw + p4Raw;
+
+    const [ubtcBalRaw, ubtcAllowRaw] = await Promise.all([
+      callErc20Balance(chainId, ubtcAddr, address),
+      callErc20Allowance(chainId, ubtcAddr, address, routerAddr),
+    ]);
+
+    if (ubtcBalRaw < totalRaw) {
+      const humanBal = formatBigIntUnits(ubtcBalRaw, 18, 2);
+      throw new Error(`Insufficient uBTC in wallet (${humanBal.toLocaleString('en-US')} uBTC found, ${totalWhole.toLocaleString('en-US')} needed).`);
+    }
+
+    const ubtcContract = new Contract(ubtcAddr, ERC20_TX_ABI, signer);
+    const routerContract = new Contract(routerAddr, ROUTER_FULL_ABI, signer);
+
+    let approvalTxHash: string | undefined;
+    let allowanceSynced = ubtcAllowRaw >= totalRaw;
     if (ubtcAllowRaw < totalRaw) {
       params.onProgress?.(`Step 1/2: Approve ${totalWhole.toLocaleString('en-US')} uBTC for Presale Escrow…`);
       const appTx = await ubtcContract.approve(routerAddr, totalRaw);
       approvalTxHash = String(appTx.hash);
       await appTx.wait(1);
+      params.onProgress?.('uBTC approval confirmed! Syncing before Escrow Lock…');
+      allowanceSynced = await waitForAllowanceSync(chainId, ubtcAddr, address, routerAddr, totalRaw);
     }
 
     params.onProgress?.('Step 2/2: Confirm irreversible Sell Plan Escrow Lock in wallet…');
-    const lockTx = await routerContract.lockAndQueueSellPlan(p1Raw, p2Raw, p3Raw, p4Raw);
+    let lockTx;
+    try {
+      lockTx = await routerContract.lockAndQueueSellPlan(p1Raw, p2Raw, p3Raw, p4Raw);
+    } catch (lockErr) {
+      const msgLower = extractReadableEvmError(lockErr, '').toLowerCase();
+      if (msgLower.includes('cancelled') || msgLower.includes('rejected') || msgLower.includes('denied')) {
+        throw lockErr;
+      }
+      if (allowanceSynced) {
+        lockTx = await routerContract.lockAndQueueSellPlan(p1Raw, p2Raw, p3Raw, p4Raw, {
+          gasLimit: BigInt(450000),
+        });
+      } else {
+        throw lockErr;
+      }
+    }
     const receipt = await lockTx.wait(1);
     const serialsByPhase: Record<number, number> = {};
 
