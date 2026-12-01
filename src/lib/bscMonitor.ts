@@ -1241,6 +1241,28 @@ export async function executeLockSellPlanOnChain(params: {
     const ubtcContract = new Contract(ubtcAddr, ERC20_TX_ABI, signer);
     const routerContract = new Contract(routerAddr, ROUTER_FULL_ABI, signer);
 
+    // Compulsory >= 10% DEX Listing & <= 10% Live Cap guard verified directly against BSC Router state
+    const [onChainHeldRaw, curPhaseOnChainRaw] = await Promise.all([
+      routerContract.userHeldUBTC(address).catch(() => BigInt(0)),
+      routerContract.currentPhase().catch(() => 0),
+    ]);
+    const walletBalWhole = formatBigIntUnits(ubtcBalRaw, 18, 4);
+    const onChainHeldWhole = Math.max(formatBigIntUnits(BigInt(onChainHeldRaw || 0), 18, 4), walletBalWhole);
+    const minDexHoldWhole =
+      onChainHeldWhole >= 10 ? Math.max(1, Math.ceil(onChainHeldWhole * 0.10)) : onChainHeldWhole > 0 ? 1 : 0;
+    const maxEscrowAllowed = Math.max(0, onChainHeldWhole - minDexHoldWhole);
+    if (totalWhole > maxEscrowAllowed) {
+      throw new Error(
+        `Compulsory DEX Rule: Minimum 10% (${minDexHoldWhole.toLocaleString('en-US')} uBTC) must stay in your wallet for DEX Listing. Max escrow allowed: ${maxEscrowAllowed.toLocaleString('en-US')} uBTC.`
+      );
+    }
+    const curPhaseIdx = Number(curPhaseOnChainRaw || 0);
+    const liveAlloc = curPhaseIdx === 0 ? p1 : curPhaseIdx === 1 ? p2 : curPhaseIdx === 2 ? p3 : curPhaseIdx === 3 ? p4 : 0;
+    const maxLiveWhole = Math.floor(onChainHeldWhole * 0.10);
+    if (liveAlloc > maxLiveWhole) {
+      throw new Error(`Live Phase Sale cannot exceed 10% (${maxLiveWhole.toLocaleString('en-US')} uBTC).`);
+    }
+
     let approvalTxHash: string | undefined;
     let allowanceSynced = ubtcAllowRaw >= totalRaw;
     if (ubtcAllowRaw < totalRaw) {

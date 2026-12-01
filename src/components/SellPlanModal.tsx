@@ -513,11 +513,11 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
               <input
                 type="number"
                 min="0"
-                disabled={isLocked}
+                disabled={isLocked || (walletConnected && (plan.tokensHeld || 0) > 0)}
                 value={tokensHeld}
                 onChange={(e) => setTokensHeld(e.target.value)}
                 inputMode="decimal"
-                className="w-full bg-transparent border-0 text-white font-semibold text-sm py-1.5 outline-none font-mono disabled:opacity-60 disabled:cursor-not-allowed"
+                className="w-full bg-transparent border-0 text-white font-semibold text-sm py-1.5 outline-none font-mono disabled:opacity-70 disabled:cursor-not-allowed"
               />
               <span className="text-[11px] text-[#8fb0b8] pl-1 font-mono">uBTC</span>
             </div>
@@ -530,11 +530,11 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
                 type="number"
                 min="0"
                 step="any"
-                disabled={isLocked}
+                disabled={isLocked || (walletConnected && (plan.tokensHeld || 0) > 0)}
                 value={buyPrice}
                 onChange={(e) => setBuyPrice(e.target.value)}
                 inputMode="decimal"
-                className="w-full bg-transparent border-0 text-white font-semibold text-sm py-1.5 outline-none font-mono disabled:opacity-60 disabled:cursor-not-allowed"
+                className="w-full bg-transparent border-0 text-white font-semibold text-sm py-1.5 outline-none font-mono disabled:opacity-70 disabled:cursor-not-allowed"
               />
               <span className="text-[11px] text-[#8fb0b8] pl-1 font-mono">USD</span>
             </div>
