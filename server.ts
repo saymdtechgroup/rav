@@ -33,6 +33,7 @@ import {
   getVoucherSignerInfo,
   isValidAddress,
   isValidTxHash,
+  readWalletPresaleStateOnBsc,
   signWithdrawVoucherEip712,
   verifyRouterTxOnBsc,
 } from './src/lib/bscVerify.ts';
@@ -163,7 +164,59 @@ app.put('/api/sell-plan', requireAuth, async (req: AuthRequest, res: Response) =
     const cfg = await getPresaleConfigFromSql();
     const existing = await getUserSellPlanFromSql(meta.uid);
     const incomingPlan = body.sellPlan || {};
-    const walletAddr = typeof body.walletAddress === 'string' ? body.walletAddress : '';
+    const walletAddr = typeof body.walletAddress === 'string' ? body.walletAddress.trim() : '';
+
+    if (body.reconcileOnChain === true && isValidAddress(walletAddr) && isValidAddress(cfg.presaleContract)) {
+      const chainState = await readWalletPresaleStateOnBsc({
+        chainId: cfg.chainId,
+        presaleContract: cfg.presaleContract,
+        ubtcContract: cfg.ubtcContract,
+        walletAddress: walletAddr,
+      });
+
+      const [p1, p2, p3, p4] = chainState.phaseInitials;
+      const totalChainEscrow = Number((p1 + p2 + p3 + p4).toFixed(4));
+      const trueHeld = Math.max(
+        chainState.userHeldUBTC,
+        Number((chainState.ubtcWalletBalance + totalChainEscrow).toFixed(4))
+      );
+      const trueBuyPrice =
+        chainState.userTotalInvestedUSD > 0 && trueHeld > 0
+          ? Number((chainState.userTotalInvestedUSD / trueHeld).toFixed(4))
+          : existing?.buyPrice || Number(incomingPlan.buyPrice) || 0.5;
+      const chainLocked = chainState.hasLockedSellPlan || totalChainEscrow > 0;
+
+      const authoritativePlan = {
+        ...incomingPlan,
+        tokensHeld: trueHeld,
+        buyPrice: trueBuyPrice,
+        sellLive: chainLocked ? p1 : trueHeld === 0 ? 0 : Number(incomingPlan.sellLive) || 0,
+        sellPhase2: chainLocked ? p2 : trueHeld === 0 ? 0 : Number(incomingPlan.sellPhase2) || 0,
+        sellPhase3: chainLocked ? p3 : trueHeld === 0 ? 0 : Number(incomingPlan.sellPhase3) || 0,
+        sellPhase4: chainLocked ? p4 : trueHeld === 0 ? 0 : Number(incomingPlan.sellPhase4) || 0,
+        sellListing: chainLocked
+          ? Math.max(0, Number((trueHeld - totalChainEscrow).toFixed(4)))
+          : trueHeld === 0
+          ? 0
+          : Math.max(0, Number(incomingPlan.sellListing) || 0),
+        bonusTokensLocked: chainState.lockedBonusUBTC,
+        planLocked: chainLocked,
+      };
+
+      const sellPlan = await saveSellPlanInSql(
+        {
+          uid: meta.uid,
+          email: meta.verifiedEmail,
+          walletAddress: walletAddr,
+          authType: meta.authType,
+        },
+        authoritativePlan,
+        walletAddr,
+        { forceReconcileFromChain: true }
+      );
+      res.json({ sellPlan });
+      return;
+    }
 
     if (isValidAddress(cfg.presaleContract)) {
       const prevHeld = existing?.tokensHeld || 0;

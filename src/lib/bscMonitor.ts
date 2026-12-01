@@ -882,6 +882,7 @@ export const ROUTER_FULL_ABI = [
   'function voucherSigner() view returns (address)',
   'function usdtDecimals() view returns (uint8)',
   'function userHeldUBTC(address user) view returns (uint256)',
+  'function userTotalInvestedUSD18(address user) view returns (uint256)',
   'function lockedBonusUBTC(address user) view returns (uint256)',
   'function hasLockedSellPlan(address user) view returns (bool)',
   'function claimableUSDT(address user) view returns (uint256)',
@@ -1308,6 +1309,7 @@ export interface UserRouterOnChainState {
   currentPhase: number;
   listingBonusUnlocked: boolean;
   userHeldUBTC: number;
+  userTotalInvestedUSD: number;
   lockedBonusUBTC: number;
   hasLockedSellPlan: boolean;
   claimableUSDT: number;
@@ -1325,6 +1327,7 @@ export async function fetchUserRouterState(params: {
     currentPhase: 0,
     listingBonusUnlocked: false,
     userHeldUBTC: 0,
+    userTotalInvestedUSD: 0,
     lockedBonusUBTC: 0,
     hasLockedSellPlan: false,
     claimableUSDT: 0,
@@ -1353,16 +1356,25 @@ export async function fetchUserRouterState(params: {
       ? await callErc20Decimals(activeChainId, params.usdtContract, 18)
       : 18;
 
-    const [curPhaseRes, bonusUnlockedRes, heldRes, lockedBonusRes, hasLockedRes, claimableRes, ...phaseRes] =
-      await Promise.all([
-        callView('currentPhase'),
-        callView('listingBonusUnlocked'),
-        callView('userHeldUBTC', [userAddr]),
-        callView('lockedBonusUBTC', [userAddr]),
-        callView('hasLockedSellPlan', [userAddr]),
-        callView('claimableUSDT', [userAddr]),
-        ...[0, 1, 2, 3].map((p) => callView('getUserQueueStatus', [userAddr, p])),
-      ]);
+    const [
+      curPhaseRes,
+      bonusUnlockedRes,
+      heldRes,
+      investedRes,
+      lockedBonusRes,
+      hasLockedRes,
+      claimableRes,
+      ...phaseRes
+    ] = await Promise.all([
+      callView('currentPhase'),
+      callView('listingBonusUnlocked'),
+      callView('userHeldUBTC', [userAddr]),
+      callView('userTotalInvestedUSD18', [userAddr]).catch(() => [BigInt(0)]),
+      callView('lockedBonusUBTC', [userAddr]),
+      callView('hasLockedSellPlan', [userAddr]),
+      callView('claimableUSDT', [userAddr]),
+      ...[0, 1, 2, 3].map((p) => callView('getUserQueueStatus', [userAddr, p])),
+    ]);
 
     const phases: UserPhaseQueueStatus[] = phaseRes.map((dec, idx) => ({
       phase: idx,
@@ -1377,8 +1389,9 @@ export async function fetchUserRouterState(params: {
       loaded: true,
       currentPhase: Number(curPhaseRes[0] || 0),
       listingBonusUnlocked: Boolean(bonusUnlockedRes[0]),
-      userHeldUBTC: formatBigIntUnits(BigInt(heldRes[0] || 0), 18, 2),
-      lockedBonusUBTC: formatBigIntUnits(BigInt(lockedBonusRes[0] || 0), 18, 2),
+      userHeldUBTC: formatBigIntUnits(BigInt(heldRes[0] || 0), 18, 4),
+      userTotalInvestedUSD: formatBigIntUnits(BigInt(investedRes[0] || 0), 18, 2),
+      lockedBonusUBTC: formatBigIntUnits(BigInt(lockedBonusRes[0] || 0), 18, 4),
       hasLockedSellPlan: Boolean(hasLockedRes[0]),
       claimableUSDT: formatBigIntUnits(BigInt(claimableRes[0] || 0), usdtDec, 2),
       phases,

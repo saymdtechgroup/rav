@@ -17,6 +17,12 @@ const RPC_LIST: Record<number, string[]> = {
 const ROUTER_VERIFY_ABI = [
   'function usdtDecimals() view returns (uint8)',
   'function voucherSigner() view returns (address)',
+  'function currentPhase() view returns (uint8)',
+  'function userHeldUBTC(address user) view returns (uint256)',
+  'function userTotalInvestedUSD18(address user) view returns (uint256)',
+  'function lockedBonusUBTC(address user) view returns (uint256)',
+  'function hasLockedSellPlan(address user) view returns (bool)',
+  'function getUserQueueStatus(address user, uint8 phase) view returns (uint256 serialNumber, uint256 headSerialNumber, uint256 tokensAhead, uint256 remainingInOrder, uint256 initialInOrder)',
   'event PurchasedDirectUSDT(address indexed buyer, uint8 indexed phase, uint256 usdtPaid, uint256 ubtcDeliveredToWallet, uint256 eliteBonusLockedUBTC, uint256 depositWalletReceivedUSDT)',
   'event QueuedForSale(address indexed seller, uint8 indexed phase, uint256 indexed serialNumber, uint256 amountUBTC)',
   'event DirectSellerSettled(address indexed seller, address indexed buyer, uint8 indexed phase, uint256 serialNumber, uint256 sellerTokensSold, uint256 sellerNetPayoutUSDT, uint256 sponsorRoyaltyUSDT, uint256 communityPoolAddedUSDT)',
@@ -26,6 +32,8 @@ const ROUTER_VERIFY_ABI = [
   'event EliteBonusClaimed(address indexed user, uint256 amountUBTC)',
   'event UnfilledEscrowReclaimed(address indexed seller, uint256 totalReclaimedUBTC)',
 ];
+
+const ERC20_BALANCE_ABI = ['function balanceOf(address owner) view returns (uint256)'];
 
 const routerIface = new Interface(ROUTER_VERIFY_ABI);
 
@@ -354,4 +362,76 @@ export async function signWithdrawVoucherEip712(params: {
     signature,
     signerAddress: signer.address,
   };
+}
+
+export interface WalletPresaleOnChainSummary {
+  walletAddress: string;
+  currentPhase: number;
+  userHeldUBTC: number;
+  userTotalInvestedUSD: number;
+  ubtcWalletBalance: number;
+  lockedBonusUBTC: number;
+  hasLockedSellPlan: boolean;
+  phaseInitials: [number, number, number, number];
+}
+
+export async function readWalletPresaleStateOnBsc(params: {
+  chainId: number;
+  presaleContract: string;
+  ubtcContract?: string;
+  walletAddress: string;
+}): Promise<WalletPresaleOnChainSummary> {
+  const walletAddr = String(params.walletAddress || '').trim();
+  const routerAddr = String(params.presaleContract || '').trim();
+  if (!isValidAddress(walletAddr)) {
+    throw new Error('Valid wallet address is required.');
+  }
+  if (!isValidAddress(routerAddr)) {
+    throw new Error('Presale Router contract address is not configured.');
+  }
+
+  return withRpcProvider(params.chainId, async (provider) => {
+    const routerRead = new Contract(routerAddr, ROUTER_VERIFY_ABI, provider);
+    const ubtcRead = isValidAddress(params.ubtcContract || '')
+      ? new Contract(String(params.ubtcContract).trim(), ERC20_BALANCE_ABI, provider)
+      : null;
+
+    const [
+      curPhaseRaw,
+      heldRaw,
+      investedRaw,
+      bonusRaw,
+      hasLockedRaw,
+      walletBalRaw,
+      p0,
+      p1,
+      p2,
+      p3,
+    ] = await Promise.all([
+      routerRead.currentPhase(),
+      routerRead.userHeldUBTC(walletAddr),
+      routerRead.userTotalInvestedUSD18(walletAddr).catch(() => BigInt(0)),
+      routerRead.lockedBonusUBTC(walletAddr),
+      routerRead.hasLockedSellPlan(walletAddr),
+      ubtcRead ? ubtcRead.balanceOf(walletAddr).catch(() => BigInt(0)) : Promise.resolve(BigInt(0)),
+      routerRead.getUserQueueStatus(walletAddr, 0),
+      routerRead.getUserQueueStatus(walletAddr, 1),
+      routerRead.getUserQueueStatus(walletAddr, 2),
+      routerRead.getUserQueueStatus(walletAddr, 3),
+    ]);
+
+    const fmt18 = (v: unknown) => Number(Number(formatUnits(BigInt((v as bigint) || 0), 18)).toFixed(4));
+    const fmt2 = (v: unknown) => Number(Number(formatUnits(BigInt((v as bigint) || 0), 18)).toFixed(2));
+
+    return {
+      walletAddress: walletAddr,
+      currentPhase: Number(curPhaseRaw || 0),
+      userHeldUBTC: fmt18(heldRaw),
+      userTotalInvestedUSD: fmt2(investedRaw),
+      ubtcWalletBalance: fmt18(walletBalRaw),
+      lockedBonusUBTC: fmt18(bonusRaw),
+      hasLockedSellPlan: Boolean(hasLockedRaw),
+      phaseInitials: [fmt18(p0[4]), fmt18(p1[4]), fmt18(p2[4]), fmt18(p3[4])],
+    };
+  });
 }

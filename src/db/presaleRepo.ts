@@ -202,7 +202,8 @@ export async function ensureInvestorProfileAndPlanInSql(
 export async function saveSellPlanInSql(
   userInput: UpsertUserInput,
   incomingPlan: SellPlan,
-  walletAddress = ''
+  walletAddress = '',
+  options?: { forceReconcileFromChain?: boolean }
 ): Promise<SellPlan> {
   try {
     await getOrCreateUser({ ...userInput, walletAddress: walletAddress || userInput.walletAddress });
@@ -226,8 +227,12 @@ export async function saveSellPlanInSql(
     }
 
     const existing = existingRows[0];
-    // Enforce irreversible lock and monotonic phase queue guarantees when already locked
-    if (existing.planLocked) {
+    if (options?.forceReconcileFromChain) {
+      if (payload.planLocked && !payload.planLockedAt) {
+        payload.planLockedAt = existing.planLockedAt || new Date().toISOString();
+      }
+    } else if (existing.planLocked) {
+      // Enforce irreversible lock and monotonic phase queue guarantees when already locked
       payload.planLocked = true;
       payload.planLockedAt = existing.planLockedAt || payload.planLockedAt || new Date().toISOString();
       payload.boughtPhase = existing.boughtPhase;

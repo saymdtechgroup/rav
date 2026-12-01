@@ -172,6 +172,14 @@ export default function App() {
   const [connectedChainId, setConnectedChainId] = useState<number>(56);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const sellPlanRef = useRef<SellPlan | null>(null);
+  const firebaseUserRef = useRef<User | null>(null);
+  const onChainSnapshotRef = useRef<{
+    walletAddress: string;
+    rState: UserRouterOnChainState | null;
+    ubtcBalance: number;
+  }>({ walletAddress: '', rState: null, ubtcBalance: 0 });
+  const lastReconciledDbKeyRef = useRef<string>('');
+  const lastConnectedWalletRef = useRef<string>('');
 
   // Live PostgreSQL stats, direct sales, claim history, and reward status
   const [publicStats, setPublicStats] = useState<PublicPresaleStats | null>(null);
@@ -220,10 +228,131 @@ export default function App() {
   const [mlmLiveMembers, setMlmLiveMembers] = useState<MLMDownlineMember[]>([]);
   const [mlmBonusClaimableUSD, setMlmBonusClaimableUSD] = useState<number>(0);
 
-  // Sell Plan state
+  const EMPTY_SELL_PLAN: SellPlan = {
+    tokensHeld: 0,
+    buyPrice: 0.5,
+    boughtPhase: 0,
+    sellLive: 0,
+    sellPhase2: 0,
+    sellPhase3: 0,
+    sellPhase4: 0,
+    sellListing: 0,
+    listingPrice: 312.5,
+    bonusTokensLocked: 0,
+    planLocked: false,
+    planLockedAt: undefined,
+  };
+
+  const reconcileSellPlanWithOnChain = (
+    basePlan: SellPlan,
+    rState: UserRouterOnChainState,
+    walletUbtcBalance: number
+  ): SellPlan => {
+    const chainLocked = Boolean(rState.hasLockedSellPlan);
+    const chainP1 = rState.phases[0]?.initialInOrder || 0;
+    const chainP2 = rState.phases[1]?.initialInOrder || 0;
+    const chainP3 = rState.phases[2]?.initialInOrder || 0;
+    const chainP4 = rState.phases[3]?.initialInOrder || 0;
+    const totalChainEscrow = Number((chainP1 + chainP2 + chainP3 + chainP4).toFixed(4));
+    const effectiveLocked = chainLocked || totalChainEscrow > 0;
+
+    // Authoritative total tokens held by this connected wallet on BSC:
+    // either cumulative purchased tokens recorded on Router (userHeldUBTC)
+    // or current wallet uBTC + escrowed queue balance.
+    const onChainTrueHeld = Math.max(
+      rState.userHeldUBTC || 0,
+      Number((walletUbtcBalance + totalChainEscrow).toFixed(4))
+    );
+
+    const trueBuyPrice =
+      rState.userTotalInvestedUSD > 0 && onChainTrueHeld > 0
+        ? Number((rState.userTotalInvestedUSD / onChainTrueHeld).toFixed(4))
+        : basePlan.buyPrice > 0
+        ? basePlan.buyPrice
+        : 0.5;
+
+    if (onChainTrueHeld <= 0) {
+      return {
+        ...EMPTY_SELL_PLAN,
+        buyPrice: basePlan.buyPrice || 0.5,
+        listingPrice:
+          basePlan.listingPrice && basePlan.listingPrice >= 100 && basePlan.listingPrice !== 5000
+            ? basePlan.listingPrice
+            : 312.5,
+        directEarningsUSD: basePlan.directEarningsUSD || 0,
+        communityPoolContributedUSD: basePlan.communityPoolContributedUSD || 0,
+        withdrawalFeesPaidUSD: basePlan.withdrawalFeesPaidUSD || 0,
+      };
+    }
+
+    if (effectiveLocked) {
+      return {
+        ...basePlan,
+        tokensHeld: onChainTrueHeld,
+        buyPrice: trueBuyPrice,
+        sellLive: chainP1,
+        sellPhase2: chainP2,
+        sellPhase3: chainP3,
+        sellPhase4: chainP4,
+        sellListing: Math.max(0, Number((onChainTrueHeld - totalChainEscrow).toFixed(4))),
+        bonusTokensLocked: rState.lockedBonusUBTC || 0,
+        planLocked: true,
+        planLockedAt: basePlan.planLockedAt || new Date().toISOString(),
+      };
+    }
+
+    // Unlocked wallet: keep valid draft allocations only if they match onChainTrueHeld, otherwise rebalance safely
+    const currentAssigned =
+      (basePlan.sellLive || 0) +
+      (basePlan.sellPhase2 || 0) +
+      (basePlan.sellPhase3 || 0) +
+      (basePlan.sellPhase4 || 0) +
+      (basePlan.sellListing || 0);
+    const heldDiffers = Math.abs((basePlan.tokensHeld || 0) - onChainTrueHeld) > 0.0001;
+    const lockedDiffers = Boolean(basePlan.planLocked);
+    if (!heldDiffers && !lockedDiffers && currentAssigned <= onChainTrueHeld + 0.0001) {
+      return {
+        ...basePlan,
+        tokensHeld: onChainTrueHeld,
+        buyPrice: trueBuyPrice,
+        bonusTokensLocked: rState.lockedBonusUBTC || 0,
+        planLocked: false,
+        planLockedAt: undefined,
+      };
+    }
+
+    const activeP = Math.min(3, Math.max(0, rState.currentPhase || 0));
+    const max10Live = Math.floor(onChainTrueHeld * 0.10);
+    const min10Dex =
+      onChainTrueHeld >= 10
+        ? Math.max(1, Math.ceil(onChainTrueHeld * 0.10))
+        : Math.min(onChainTrueHeld, 1);
+    const futureRem = Math.max(0, onChainTrueHeld - max10Live - min10Dex);
+    const defP2 = activeP < 1 ? Math.min(futureRem, Math.round(futureRem * 0.35)) : 0;
+    const defP3 = activeP < 2 ? Math.min(Math.max(0, futureRem - defP2), Math.round(futureRem * 0.35)) : 0;
+    const defP4 = activeP < 3 ? Math.max(0, futureRem - defP2 - defP3) : 0;
+
+    return {
+      ...basePlan,
+      tokensHeld: onChainTrueHeld,
+      buyPrice: trueBuyPrice,
+      boughtPhase: activeP,
+      sellLive: max10Live,
+      sellPhase2: defP2,
+      sellPhase3: defP3,
+      sellPhase4: defP4,
+      sellListing: activeP >= 3 ? Math.max(min10Dex, onChainTrueHeld - max10Live) : min10Dex,
+      bonusTokensLocked: rState.lockedBonusUBTC || 0,
+      planLocked: false,
+      planLockedAt: undefined,
+    };
+  };
+
+  // Sell Plan state (only restore local draft if a wallet address was previously connected)
   const [sellPlan, setSellPlan] = useState<SellPlan>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY_PLAN);
+      const savedAddr = (localStorage.getItem('ubtc-wallet-addr-v1') || '').trim();
+      const saved = savedAddr ? localStorage.getItem(STORAGE_KEY_PLAN) : null;
       if (saved) {
         const parsed = JSON.parse(saved) as SellPlan;
         return {
@@ -235,17 +364,7 @@ export default function App() {
     } catch {
       // fallback
     }
-    return {
-      tokensHeld: 0,
-      buyPrice: 0.5,
-      boughtPhase: 0,
-      sellLive: 0,
-      sellPhase2: 0,
-      sellPhase3: 0,
-      sellPhase4: 0,
-      sellListing: 0,
-      listingPrice: 312.5,
-    };
+    return EMPTY_SELL_PLAN;
   });
 
   // User Profile state
@@ -299,10 +418,14 @@ export default function App() {
     return () => window.removeEventListener('hashchange', handleHash);
   }, []);
 
-  // Keep latest sellPlan ref synced for async sync callbacks
+  // Keep latest refs synced for async callbacks
   useEffect(() => {
     sellPlanRef.current = sellPlan;
   }, [sellPlan]);
+
+  useEffect(() => {
+    firebaseUserRef.current = firebaseUser;
+  }, [firebaseUser]);
 
   // Subscribe to Global Presale Config, Reward Config, Public DB Stats, and Live BSC Router Telemetry
   useEffect(() => {
@@ -393,6 +516,7 @@ export default function App() {
             } catch {
               // ignore
             }
+            lastConnectedWalletRef.current = matched;
             setActiveWalletProvider(w.provider);
             setWalletAddress(matched);
             setWalletName(w.name);
@@ -407,6 +531,7 @@ export default function App() {
       // If saved address isn't authorized in any active wallet extension, clear it cleanly
       try {
         localStorage.removeItem('ubtc-wallet-addr-v1');
+        localStorage.removeItem(STORAGE_KEY_PLAN);
       } catch {
         // ignore
       }
@@ -428,19 +553,36 @@ export default function App() {
       const accounts = Array.isArray(accountsArg) ? (accountsArg as string[]) : [];
       const first = accounts[0] ? String(accounts[0]).trim() : '';
       if (!/^0x[a-fA-F0-9]{40}$/.test(first)) {
+        lastConnectedWalletRef.current = '';
+        onChainSnapshotRef.current = { walletAddress: '', rState: null, ubtcBalance: 0 };
         setActiveWalletProvider(null);
         setWalletConnected(false);
         setWalletAddress('');
         setWalletName('');
         setBnbBalance(0);
         setUsdtBalance(0);
+        setUbtcOnChainBalance(0);
+        setRouterState(null);
+        setSellPlan(EMPTY_SELL_PLAN);
         try {
           localStorage.removeItem('ubtc-wallet-addr-v1');
+          localStorage.removeItem(STORAGE_KEY_PLAN);
         } catch {
           // ignore
         }
         return;
       }
+      if (lastConnectedWalletRef.current && lastConnectedWalletRef.current.toLowerCase() !== first.toLowerCase()) {
+        onChainSnapshotRef.current = { walletAddress: first, rState: null, ubtcBalance: 0 };
+        lastReconciledDbKeyRef.current = '';
+        setSellPlan(EMPTY_SELL_PLAN);
+        try {
+          localStorage.removeItem(STORAGE_KEY_PLAN);
+        } catch {
+          // ignore
+        }
+      }
+      lastConnectedWalletRef.current = first;
       setWalletAddress(first);
       try {
         localStorage.setItem('ubtc-wallet-addr-v1', first);
@@ -497,51 +639,48 @@ export default function App() {
           setUbtcOnChainBalance(res.ubtcOnChainBalance);
           if (rState.loaded) {
             setRouterState(rState);
-            setSellPlan((prev) => {
-              const chainLocked = Boolean(rState.hasLockedSellPlan);
-              const chainP1 = rState.phases[0]?.initialInOrder || 0;
-              const chainP2 = rState.phases[1]?.initialInOrder || 0;
-              const chainP3 = rState.phases[2]?.initialInOrder || 0;
-              const chainP4 = rState.phases[3]?.initialInOrder || 0;
-              const totalChainEscrow = chainP1 + chainP2 + chainP3 + chainP4;
-              const heldMin = Math.max(prev.tokensHeld || 0, rState.userHeldUBTC || 0, res.ubtcOnChainBalance + totalChainEscrow);
+            onChainSnapshotRef.current = {
+              walletAddress,
+              rState,
+              ubtcBalance: res.ubtcOnChainBalance,
+            };
 
-              if (!chainLocked && totalChainEscrow === 0 && heldMin <= (prev.tokensHeld || 0)) {
-                return prev;
-              }
-              if (
-                prev.planLocked === chainLocked &&
-                prev.tokensHeld >= heldMin &&
-                (!chainLocked ||
-                  ((prev.sellLive || 0) === chainP1 &&
-                    (prev.sellPhase2 || 0) === chainP2 &&
-                    (prev.sellPhase3 || 0) === chainP3 &&
-                    (prev.sellPhase4 || 0) === chainP4))
-              ) {
-                return prev;
-              }
+            const basePrev = sellPlanRef.current || EMPTY_SELL_PLAN;
+            const reconciled = reconcileSellPlanWithOnChain(basePrev, rState, res.ubtcOnChainBalance);
+            const hasDiff = (a: SellPlan, b: SellPlan) =>
+              Math.abs((a.tokensHeld || 0) - (b.tokensHeld || 0)) > 0.0001 ||
+              Math.abs((a.buyPrice || 0) - (b.buyPrice || 0)) > 0.0001 ||
+              Boolean(a.planLocked) !== Boolean(b.planLocked) ||
+              Math.abs((a.sellLive || 0) - (b.sellLive || 0)) > 0.0001 ||
+              Math.abs((a.sellPhase2 || 0) - (b.sellPhase2 || 0)) > 0.0001 ||
+              Math.abs((a.sellPhase3 || 0) - (b.sellPhase3 || 0)) > 0.0001 ||
+              Math.abs((a.sellPhase4 || 0) - (b.sellPhase4 || 0)) > 0.0001 ||
+              Math.abs((a.sellListing || 0) - (b.sellListing || 0)) > 0.0001 ||
+              Math.abs((a.bonusTokensLocked || 0) - (b.bonusTokensLocked || 0)) > 0.0001;
 
-              const reconciled: SellPlan = {
-                ...prev,
-                tokensHeld: heldMin,
-                sellLive: chainLocked || chainP1 > 0 ? chainP1 : prev.sellLive,
-                sellPhase2: chainLocked || chainP2 > 0 ? chainP2 : prev.sellPhase2,
-                sellPhase3: chainLocked || chainP3 > 0 ? chainP3 : prev.sellPhase3,
-                sellPhase4: chainLocked || chainP4 > 0 ? chainP4 : prev.sellPhase4,
-                sellListing: chainLocked
-                  ? Math.max(0, Number((heldMin - totalChainEscrow).toFixed(4)))
-                  : prev.sellListing,
-                bonusTokensLocked: Math.max(prev.bonusTokensLocked || 0, rState.lockedBonusUBTC || 0),
-                planLocked: prev.planLocked || chainLocked || totalChainEscrow > 0,
-                planLockedAt: prev.planLockedAt || (chainLocked ? new Date().toISOString() : undefined),
-              };
-              try {
-                localStorage.setItem(STORAGE_KEY_PLAN, JSON.stringify(reconciled));
-              } catch {
-                // ignore
+            if (hasDiff(basePrev, reconciled)) {
+              setSellPlan((prev) => {
+                const next = reconcileSellPlanWithOnChain(prev, rState, res.ubtcOnChainBalance);
+                try {
+                  localStorage.setItem(STORAGE_KEY_PLAN, JSON.stringify(next));
+                } catch {
+                  // ignore
+                }
+                return next;
+              });
+
+              if (firebaseUserRef.current) {
+                const reconcileKey = `${walletAddress.toLowerCase()}|${reconciled.tokensHeld}|${reconciled.buyPrice}|${reconciled.planLocked ? 1 : 0}|${reconciled.sellLive}|${reconciled.sellPhase2}|${reconciled.sellPhase3}|${reconciled.sellPhase4}|${reconciled.sellListing}`;
+                if (lastReconciledDbKeyRef.current !== reconcileKey) {
+                  lastReconciledDbKeyRef.current = reconcileKey;
+                  void saveSellPlanToDatabase(firebaseUserRef.current, reconciled, walletAddress, {
+                    reconcileOnChain: true,
+                  }).catch(() => {
+                    lastReconciledDbKeyRef.current = '';
+                  });
+                }
               }
-              return reconciled;
-            });
+            }
           }
         }
       } catch {
@@ -626,11 +765,31 @@ export default function App() {
         });
 
         unsubPlan = subscribeToUserSellPlan(user, (cloudPlan) => {
-          setSellPlan(cloudPlan);
+          const snap = onChainSnapshotRef.current;
+          const safePlan =
+            snap.rState?.loaded && snap.walletAddress
+              ? reconcileSellPlanWithOnChain(cloudPlan, snap.rState, snap.ubtcBalance)
+              : cloudPlan;
+          setSellPlan(safePlan);
           try {
-            localStorage.setItem(STORAGE_KEY_PLAN, JSON.stringify(cloudPlan));
+            localStorage.setItem(STORAGE_KEY_PLAN, JSON.stringify(safePlan));
           } catch {
             // ignore
+          }
+          if (snap.rState?.loaded && snap.walletAddress) {
+            const staleCloud =
+              Math.abs((cloudPlan.tokensHeld || 0) - (safePlan.tokensHeld || 0)) > 0.0001 ||
+              Math.abs((cloudPlan.buyPrice || 0) - (safePlan.buyPrice || 0)) > 0.0001 ||
+              Boolean(cloudPlan.planLocked) !== Boolean(safePlan.planLocked);
+            const reconcileKey = `${snap.walletAddress.toLowerCase()}|${safePlan.tokensHeld}|${safePlan.buyPrice}|${safePlan.planLocked ? 1 : 0}|${safePlan.sellLive}|${safePlan.sellPhase2}|${safePlan.sellPhase3}|${safePlan.sellPhase4}|${safePlan.sellListing}`;
+            if (staleCloud && lastReconciledDbKeyRef.current !== reconcileKey) {
+              lastReconciledDbKeyRef.current = reconcileKey;
+              void saveSellPlanToDatabase(user, safePlan, snap.walletAddress, {
+                reconcileOnChain: true,
+              }).catch(() => {
+                lastReconciledDbKeyRef.current = '';
+              });
+            }
           }
         });
 
@@ -744,6 +903,18 @@ export default function App() {
     chainId: number,
     name: string
   ) => {
+    const prevAddr = (lastConnectedWalletRef.current || '').toLowerCase();
+    if (prevAddr && prevAddr !== address.toLowerCase()) {
+      onChainSnapshotRef.current = { walletAddress: address, rState: null, ubtcBalance: 0 };
+      lastReconciledDbKeyRef.current = '';
+      setSellPlan(EMPTY_SELL_PLAN);
+      try {
+        localStorage.removeItem(STORAGE_KEY_PLAN);
+      } catch {
+        // ignore
+      }
+    }
+    lastConnectedWalletRef.current = address;
     setActiveWalletProvider(provider);
     setWalletAddress(address);
     setWalletName(name);
@@ -768,6 +939,9 @@ export default function App() {
   };
 
   const handleDisconnectWallet = () => {
+    lastConnectedWalletRef.current = '';
+    lastReconciledDbKeyRef.current = '';
+    onChainSnapshotRef.current = { walletAddress: '', rState: null, ubtcBalance: 0 };
     setActiveWalletProvider(null);
     setWalletConnected(false);
     setWalletAddress('');
@@ -776,8 +950,10 @@ export default function App() {
     setUsdtBalance(0);
     setUbtcOnChainBalance(0);
     setRouterState(null);
+    setSellPlan(EMPTY_SELL_PLAN);
     try {
       localStorage.removeItem('ubtc-wallet-addr-v1');
+      localStorage.removeItem(STORAGE_KEY_PLAN);
     } catch {
       // ignore
     }

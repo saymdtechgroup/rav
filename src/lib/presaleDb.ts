@@ -99,7 +99,7 @@ export async function saveSellPlanToDatabase(
   user: User,
   sellPlan: SellPlan,
   walletAddress = '',
-  proof?: { txHash?: string; lockTxHash?: string }
+  proof?: { txHash?: string; lockTxHash?: string; reconcileOnChain?: boolean }
 ): Promise<void> {
   if (!user) return;
   await apiRequest('/api/sell-plan', {
@@ -110,6 +110,7 @@ export async function saveSellPlanToDatabase(
       walletAddress,
       txHash: proof?.txHash,
       lockTxHash: proof?.lockTxHash,
+      reconcileOnChain: proof?.reconcileOnChain,
     },
   });
   emitLedgerRefresh();
