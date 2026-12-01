@@ -221,7 +221,7 @@ export const ScreenProfile: React.FC<ScreenProfileProps> = ({
           </b>
         </div>
         <div className="kpi bg-[#0f2536] border border-[#1d3a4c] rounded-2xl p-3 text-center">
-          <small className="block text-[11px] text-[#8fb0b8]">Proj. proceeds</small>
+          <small className="block text-[11px] text-[#8fb0b8]">Proj. Total Payout</small>
           <b className="block text-sm sm:text-base font-bold text-[#34e0a1] font-display mt-0.5">
             ${totalProceeds.toLocaleString('en-US', { maximumFractionDigits: 2 })}
           </b>
@@ -230,7 +230,13 @@ export const ScreenProfile: React.FC<ScreenProfileProps> = ({
 
       {/* Projected Net Return Card */}
       <div className="card ret bg-gradient-to-b from-[#0b7f86]/25 to-[#0f2536] border border-[#3ddbd0]/30 rounded-2xl p-4">
-        <div className="rl text-xs text-[#8fb0b8]">Projected net return</div>
+        <div className="rl text-xs text-[#8fb0b8] flex flex-wrap items-center justify-between gap-1">
+          <span>Projected Net Profit (Excl. Invested Capital)</span>
+          <span className="text-[11px] font-mono text-[#3ddbd0]">
+            ${totalProceeds.toLocaleString('en-US', { maximumFractionDigits: 2 })} − $
+            {costSold.toLocaleString('en-US', { maximumFractionDigits: 2 })} invested
+          </span>
+        </div>
         <div
           className={`pnet font-display font-extrabold text-3xl mt-1.5 ${
             netReturn >= 0 ? 'text-[#34e0a1]' : 'text-[#ff5f6d]'
@@ -240,8 +246,8 @@ export const ScreenProfile: React.FC<ScreenProfileProps> = ({
           {Math.abs(netReturn).toLocaleString('en-US', { maximumFractionDigits: 2 })}
         </div>
         <small className="block text-xs text-[#8fb0b8] mt-0.5">
-          {pctReturn >= 0 ? '+' : '−'}
-          {Math.round(Math.abs(pctReturn)).toLocaleString('en-US')}% projected, not guaranteed
+          Pure profit after deducting your ${costSold.toLocaleString('en-US', { maximumFractionDigits: 2 })} invested amount ({pctReturn >= 0 ? '+' : '−'}
+          {Math.round(Math.abs(pctReturn)).toLocaleString('en-US')}% projected, not guaranteed)
         </small>
 
         {/* Proportional Split Bar */}
