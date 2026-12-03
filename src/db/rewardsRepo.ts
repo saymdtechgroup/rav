@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   mlmReferrals,
@@ -270,18 +270,46 @@ export async function resetRewardConfigInSql(adminEmail: string): Promise<Reward
   return saveRewardConfigInSql(adminEmail, DEFAULT_REWARD_CONFIG);
 }
 
-export async function getUserRewardsStatusFromSql(uid: string): Promise<UserRewardsStatus> {
+export async function getUserRewardsStatusFromSql(
+  uid: string,
+  walletAddressHint = ''
+): Promise<UserRewardsStatus> {
   try {
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
-    const [userRows, planRows, allRefs, monthlyRefs, claimRows, turnoverRows] = await Promise.all([
-      db.select().from(users).where(eq(users.uid, uid)).limit(1),
+    const userRows = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
+    const storedWallet = userRows[0]?.walletAddress || '';
+    const effectiveWallet = /^0x[a-fA-F0-9]{40}$/.test(storedWallet)
+      ? storedWallet
+      : /^0x[a-fA-F0-9]{40}$/.test(walletAddressHint)
+      ? walletAddressHint
+      : '';
+    const lowerWallet = effectiveWallet ? effectiveWallet.toLowerCase() : '';
+    let isPrimaryOwner = false;
+    if (lowerWallet && lowerWallet !== '0x0000000000000000000000000000000000000000') {
+      const owners = await db
+        .select({ uid: users.uid })
+        .from(users)
+        .where(sql`lower(${users.walletAddress}) = ${lowerWallet}`)
+        .orderBy(users.createdAt);
+      const primaryReal = owners.find((o) => !o.uid.startsWith('wallet-'));
+      isPrimaryOwner = !primaryReal || primaryReal.uid === uid;
+    }
+
+    const placeholderOwner =
+      isPrimaryOwner && lowerWallet ? `wallet-${lowerWallet}` : '';
+
+    const refOwnerFilter = placeholderOwner
+      ? or(eq(mlmReferrals.ownerId, uid), eq(mlmReferrals.ownerId, placeholderOwner))
+      : eq(mlmReferrals.ownerId, uid);
+
+    const [planRows, allRefs, monthlyRefs, claimRows, turnoverRows] = await Promise.all([
       db.select().from(sellPlans).where(eq(sellPlans.ownerId, uid)).limit(1),
-      db.select().from(mlmReferrals).where(eq(mlmReferrals.ownerId, uid)),
+      db.select().from(mlmReferrals).where(refOwnerFilter),
       db
         .select()
         .from(mlmReferrals)
-        .where(and(eq(mlmReferrals.ownerId, uid), gte(mlmReferrals.createdAt, thirtyDaysAgo))),
+        .where(and(refOwnerFilter, gte(mlmReferrals.createdAt, thirtyDaysAgo))),
       db
         .select()
         .from(rewardClaims)
@@ -294,13 +322,12 @@ export async function getUserRewardsStatusFromSql(uid: string): Promise<UserRewa
         .from(sellPlans),
     ]);
 
-    const wallet = userRows[0]?.walletAddress || '';
     let invitedUsersCount = 0;
-    if (wallet) {
+    if (isPrimaryOwner && lowerWallet) {
       const invited = await db
         .select({ count: sql<number>`count(*)` })
         .from(users)
-        .where(eq(users.referredByWallet, wallet));
+        .where(sql`lower(${users.referredByWallet}) = ${lowerWallet}`);
       invitedUsersCount = Number(invited[0]?.count || 0);
     }
 
@@ -366,10 +393,11 @@ export async function validateRewardEligibilityInSql(
     claimType: 'first_salary' | 'monthly_salary' | 'royalty' | 'fast_track';
     targetId: string;
     cycleMonth?: number;
+    walletAddress?: string;
   }
 ) {
   const config = await getRewardConfigFromSql();
-  const status = await getUserRewardsStatusFromSql(uid);
+  const status = await getUserRewardsStatusFromSql(uid, payload.walletAddress || '');
 
   let referenceKey = '';
   let rankTitle = '';

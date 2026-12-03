@@ -26,6 +26,7 @@ const ROUTER_VERIFY_ABI = [
   'event PurchasedDirectUSDT(address indexed buyer, uint8 indexed phase, uint256 usdtPaid, uint256 ubtcDeliveredToWallet, uint256 eliteBonusLockedUBTC, uint256 depositWalletReceivedUSDT)',
   'event QueuedForSale(address indexed seller, uint8 indexed phase, uint256 indexed serialNumber, uint256 amountUBTC)',
   'event DirectSellerSettled(address indexed seller, address indexed buyer, uint8 indexed phase, uint256 serialNumber, uint256 sellerTokensSold, uint256 sellerNetPayoutUSDT, uint256 sponsorRoyaltyUSDT, uint256 communityPoolAddedUSDT)',
+  'event FIFOOrderFilled(address indexed seller, address indexed buyer, uint8 indexed phase, uint256 serialNumber, uint256 sellerTokensSold, uint256 sellerNetPayoutUSDT, uint256 sponsorRoyaltyUSDT, uint256 communityPoolAddedUSDT)',
   'event ReferralCredited(address indexed referrer, address indexed buyer, uint256 commissionBasisUSDT, uint256 commissionUSDT)',
   'event ProceedsWithdrawn(address indexed user, uint256 grossUSDT, uint256 feeToDepositUSDT, uint256 netFromWithdrawalUSDT)',
   'event VoucherWithdrawn(address indexed user, uint256 indexed nonce, uint256 grossUSDT, uint256 feeToDepositUSDT, uint256 netFromWithdrawalUSDT)',
@@ -79,7 +80,16 @@ export interface VerifiedRouterReceipt {
     usdtPaidUSD: number;
     ubtcDelivered: number;
     eliteBonusLocked: number;
+    depositWalletReceivedUSD: number;
   };
+  referralCredited?: {
+    referrer: string;
+    buyer: string;
+    commissionBasisUSD: number;
+    commissionUSD: number;
+  };
+  sellerSettledUSD?: number;
+  companyGrossUSD?: number;
   queued?: {
     seller: string;
     totalQueuedUBTC: number;
@@ -161,6 +171,7 @@ export async function verifyRouterTxOnBsc(params: {
     const queuedPhases: Array<{ phase: number; serialNumber: number; amountUBTC: number }> = [];
     let queuedSeller = '';
     let queuedTotalUBTC = 0;
+    let sellerSettledUSD = 0;
 
     for (const log of receipt.logs) {
       if (String(log.address || '').toLowerCase() !== routerAddr.toLowerCase()) continue;
@@ -174,6 +185,19 @@ export async function verifyRouterTxOnBsc(params: {
             usdtPaidUSD: Number(formatUnits(BigInt(parsed.args[2]), usdtDecimals)),
             ubtcDelivered: Number(formatUnits(BigInt(parsed.args[3]), 18)),
             eliteBonusLocked: Number(formatUnits(BigInt(parsed.args[4]), 18)),
+            depositWalletReceivedUSD: Number(formatUnits(BigInt(parsed.args[5]), usdtDecimals)),
+          };
+        } else if (parsed.name === 'DirectSellerSettled' || parsed.name === 'FIFOOrderFilled') {
+          const sellerNet = Number(formatUnits(BigInt(parsed.args[5]), usdtDecimals));
+          const royalty = Number(formatUnits(BigInt(parsed.args[6]), usdtDecimals));
+          const poolAdd = Number(formatUnits(BigInt(parsed.args[7]), usdtDecimals));
+          sellerSettledUSD += sellerNet + royalty + poolAdd;
+        } else if (parsed.name === 'ReferralCredited') {
+          result.referralCredited = {
+            referrer: String(parsed.args[0]),
+            buyer: String(parsed.args[1]),
+            commissionBasisUSD: Number(formatUnits(BigInt(parsed.args[2]), usdtDecimals)),
+            commissionUSD: Number(formatUnits(BigInt(parsed.args[3]), usdtDecimals)),
           };
         } else if (parsed.name === 'QueuedForSale') {
           queuedSeller = String(parsed.args[0]);
@@ -221,6 +245,17 @@ export async function verifyRouterTxOnBsc(params: {
         totalQueuedUBTC: queuedTotalUBTC,
         phases: queuedPhases,
       };
+    }
+
+    if (result.purchased) {
+      result.sellerSettledUSD = Number(sellerSettledUSD.toFixed(2));
+      const companyFromReceipt = Number(
+        (result.purchased.depositWalletReceivedUSD + (result.referralCredited?.commissionUSD || 0)).toFixed(2)
+      );
+      result.companyGrossUSD =
+        companyFromReceipt > 0
+          ? companyFromReceipt
+          : Math.max(0, Number((result.purchased.usdtPaidUSD - sellerSettledUSD).toFixed(2)));
     }
 
     const expectedWallet = String(params.expectedActorWallet || '').trim().toLowerCase();

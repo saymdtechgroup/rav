@@ -1,14 +1,17 @@
-import { and, asc, desc, eq, or } from 'drizzle-orm';
+import { and, asc, desc, eq, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   directSales,
   mlmReferrals,
   presaleConfig,
+  rewardClaims,
   sellPlans,
   transactions,
   users,
 } from './schema.ts';
 import { getOrCreateUser, type UpsertUserInput } from './users.ts';
+import { getRewardConfigFromSql } from './rewardsRepo.ts';
+import { DEFAULT_MLM_CONFIG } from '../data/rewardDefaults.ts';
 import type {
   AdminInvestorRecord,
   DirectBuyerSaleRecord,
@@ -302,13 +305,31 @@ export async function recordTransactionInSql(
   try {
     await getOrCreateUser({ ...userInput, walletAddress: tx.walletAddress || userInput.walletAddress });
 
+    const normalizedHash = clampStr(tx.txHash, 80);
+    if (/^0x[a-fA-F0-9]{64}$/.test(normalizedHash)) {
+      const existing = await db
+        .select()
+        .from(transactions)
+        .where(
+          and(
+            eq(transactions.ownerId, userInput.uid),
+            eq(transactions.type, safeType),
+            sql`lower(${transactions.txHash}) = ${normalizedHash.toLowerCase()}`
+          )
+        )
+        .limit(1);
+      if (existing.length > 0) {
+        return existing[0];
+      }
+    }
+
     const inserted = await db
       .insert(transactions)
       .values({
         txId,
         ownerId: userInput.uid,
         walletAddress: clampStr(tx.walletAddress, 64) || '0x0000',
-        txHash: clampStr(tx.txHash, 80) || txId,
+        txHash: normalizedHash || txId,
         type: safeType,
         currency: clampStr(tx.currency, 16) || 'USDT',
         amountUSD: nonNegNum(tx.amountUSD),
@@ -328,11 +349,34 @@ export async function recordTransactionInSql(
   }
 }
 
+export async function isWithdrawTxAlreadyRecordedInSql(txHash: string): Promise<boolean> {
+  const cleanHash = clampStr(txHash, 80).toLowerCase();
+  if (!/^0x[a-f0-9]{64}$/.test(cleanHash)) return false;
+
+  const [txRows, claimRows] = await Promise.all([
+    db
+      .select({ id: transactions.id })
+      .from(transactions)
+      .where(and(eq(transactions.type, 'withdraw'), sql`lower(${transactions.txHash}) = ${cleanHash}`))
+      .limit(1),
+    db
+      .select({ id: rewardClaims.id })
+      .from(rewardClaims)
+      .where(sql`lower(${rewardClaims.txHash}) = ${cleanHash}`)
+      .limit(1),
+  ]);
+
+  return txRows.length > 0 || claimRows.length > 0;
+}
+
 export async function recordDirectSaleInSql(
   userInput: UpsertUserInput,
   record: DirectBuyerSaleRecord & { sellerWallet: string; referralCommissionUSD: number }
 ) {
-  const saleId = `sale-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const cleanHash = clampStr(record.txHash, 80);
+  const saleId = /^0x[a-fA-F0-9]{64}$/.test(cleanHash)
+    ? `sale-${cleanHash.toLowerCase()}`
+    : `sale-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   try {
     await getOrCreateUser(userInput);
 
@@ -341,7 +385,7 @@ export async function recordDirectSaleInSql(
       .values({
         saleId,
         ownerId: userInput.uid,
-        txHash: clampStr(record.txHash, 80) || saleId,
+        txHash: cleanHash || saleId,
         buyerWallet: clampStr(record.buyerWallet, 64),
         sellerWallet: clampStr(record.sellerWallet, 64),
         phaseId: Math.max(0, Math.min(3, Math.floor(Number(record.phaseId) || 0))),
@@ -356,12 +400,229 @@ export async function recordDirectSaleInSql(
         referralCommissionUSD: nonNegNum(record.referralCommissionUSD),
         status: 'completed',
       })
+      .onConflictDoNothing({ target: directSales.saleId })
       .returning();
 
-    return inserted[0];
+    if (inserted.length > 0) return inserted[0];
+
+    const existing = await db
+      .select()
+      .from(directSales)
+      .where(eq(directSales.saleId, saleId))
+      .limit(1);
+    return existing[0];
   } catch (error) {
     console.error('Database query failed in recordDirectSaleInSql:', error);
     throw new Error('Failed to record direct buyer sale.', { cause: error });
+  }
+}
+
+const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
+
+function isNonZeroWallet(addr: string): boolean {
+  const clean = clampStr(addr, 64);
+  return /^0x[a-fA-F0-9]{40}$/.test(clean) && clean.toLowerCase() !== ZERO_ADDRESS;
+}
+
+async function resolveUplineUserByWallet(walletAddress: string) {
+  const cleanWallet = clampStr(walletAddress, 64);
+  const lowerWallet = cleanWallet.toLowerCase();
+
+  const matches = await db
+    .select()
+    .from(users)
+    .where(sql`lower(${users.walletAddress}) = ${lowerWallet}`)
+    .orderBy(asc(users.createdAt));
+
+  if (matches.length > 0) {
+    const realUser = matches.find((u) => !u.uid.startsWith('wallet-'));
+    return realUser || matches[0];
+  }
+
+  const placeholderUid = `wallet-${lowerWallet}`;
+  await db
+    .insert(users)
+    .values({
+      uid: placeholderUid,
+      displayName: maskWalletAddress(cleanWallet),
+      email: '',
+      walletAddress: cleanWallet,
+      referredByWallet: '',
+      directSellerWallet: '',
+      authType: 'wallet',
+    })
+    .onConflictDoNothing({ target: users.uid });
+
+  const created = await db.select().from(users).where(eq(users.uid, placeholderUid)).limit(1);
+  return created[0];
+}
+
+export async function distributeMlmUplinesInSql(params: {
+  buyerInput: UpsertUserInput;
+  txHash: string;
+  buyerWallet: string;
+  referrerWalletHint?: string;
+  usdtPaidUSD: number;
+  tokensBoughtUBTC: number;
+  companyShareUSD: number;
+  onChainReferral?: {
+    referrer: string;
+    commissionBasisUSD: number;
+    commissionUSD: number;
+  };
+}) {
+  try {
+    const buyerRow = await getOrCreateUser({
+      ...params.buyerInput,
+      walletAddress: params.buyerWallet || params.buyerInput.walletAddress,
+    });
+
+    const buyerWallet = clampStr(params.buyerWallet || buyerRow.walletAddress, 64);
+    const buyerLower = buyerWallet.toLowerCase();
+    const cleanTxHash = clampStr(params.txHash, 80);
+    const txKey = /^0x[a-fA-F0-9]{64}$/.test(cleanTxHash)
+      ? cleanTxHash.toLowerCase()
+      : `tx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+    const onChainRef = params.onChainReferral?.referrer;
+    const hintRef = params.referrerWalletHint || '';
+    let firstRefWallet = buyerRow.referredByWallet || '';
+
+    if (
+      !isNonZeroWallet(firstRefWallet) ||
+      firstRefWallet.toLowerCase() === buyerLower
+    ) {
+      if (isNonZeroWallet(onChainRef || '') && onChainRef!.toLowerCase() !== buyerLower) {
+        firstRefWallet = onChainRef!;
+      } else if (isNonZeroWallet(hintRef) && hintRef.toLowerCase() !== buyerLower) {
+        firstRefWallet = hintRef;
+      } else {
+        firstRefWallet = '';
+      }
+
+      if (firstRefWallet) {
+        await db
+          .update(users)
+          .set({ referredByWallet: firstRefWallet, updatedAt: new Date() })
+          .where(eq(users.uid, buyerRow.uid));
+      }
+    }
+
+    if (!isNonZeroWallet(firstRefWallet)) {
+      return [];
+    }
+
+    const rewardCfg = await getRewardConfigFromSql();
+    const mlmCfg = rewardCfg.adminSettings.mlmConfig || DEFAULT_MLM_CONFIG;
+    if (!mlmCfg.mlmEnabled || params.usdtPaidUSD < (mlmCfg.minBuyPackageUSD || 0)) {
+      return [];
+    }
+
+    const maxLevels = Math.max(1, Math.min(20, mlmCfg.maxActiveLevels || 20));
+    const visitedWallets = new Set<string>(buyerLower ? [buyerLower] : []);
+    const createdRows: Array<typeof mlmReferrals.$inferSelect> = [];
+
+    let currentRefWallet = firstRefWallet;
+
+    for (let level = 1; level <= maxLevels; level++) {
+      if (!isNonZeroWallet(currentRefWallet)) break;
+      const refLower = currentRefWallet.toLowerCase();
+      if (visitedWallets.has(refLower)) break;
+      visitedWallets.add(refLower);
+
+      const uplineUser = await resolveUplineUserByWallet(currentRefWallet);
+      if (!uplineUser) break;
+
+      const [planRows, directsRows] = await Promise.all([
+        db.select().from(sellPlans).where(eq(sellPlans.ownerId, uplineUser.uid)).limit(1),
+        db
+          .select({ count: sql<number>`count(*)` })
+          .from(mlmReferrals)
+          .where(and(eq(mlmReferrals.ownerId, uplineUser.uid), eq(mlmReferrals.level, 1))),
+      ]);
+
+      const uplinePlan = planRows[0];
+      const uplineSelfInvestUSD = uplinePlan
+        ? Number(((Number(uplinePlan.tokensHeld) || 0) * (Number(uplinePlan.buyPrice) || 0.5)).toFixed(2))
+        : 0;
+      const uplineHeldUBTC = Number(uplinePlan?.tokensHeld || 0);
+      const uplinePlanLocked = Boolean(uplinePlan?.planLocked);
+      const uplineDirectsCount = Number(directsRows[0]?.count || 0);
+
+      const rule = mlmCfg.levelRules?.find((r) => r.level === level);
+      const ratePercent = rule ? Number(rule.ratePercent) || 0 : 0;
+      const neededDirects =
+        mlmCfg.directUnlockRuleMode === 'progressive_directs'
+          ? level === 1
+            ? rule?.requiredDirects ?? 0
+            : Math.ceil(level / Math.max(1, mlmCfg.levelsPerDirect || 1))
+          : rule?.requiredDirects ?? 0;
+      const minSelfInvestReq = Math.max(
+        mlmCfg.minSelfInvestForMLMUSD || 0,
+        rule?.minSelfInvestUSD || 0
+      );
+
+      const levelEligible =
+        (rule ? rule.enabled !== false : true) &&
+        uplineSelfInvestUSD >= minSelfInvestReq &&
+        uplineHeldUBTC >= (mlmCfg.minSelfHoldingUBTCForMLM || 0) &&
+        (!mlmCfg.requirePlanLockedForMLM || uplinePlanLocked) &&
+        uplineDirectsCount >= neededDirects;
+
+      const basisUSD =
+        mlmCfg.commissionBasis === 'full_volume'
+          ? params.usdtPaidUSD
+          : Math.max(0, params.companyShareUSD);
+
+      let commissionUSD = 0;
+      let alreadySettled = false;
+
+      if (
+        level === 1 &&
+        params.onChainReferral &&
+        params.onChainReferral.referrer.toLowerCase() === refLower &&
+        params.onChainReferral.commissionUSD > 0
+      ) {
+        // L1 8% already credited on-chain into uBTCPresaleRouter.claimableUSDT[referrer]
+        commissionUSD = Number(params.onChainReferral.commissionUSD.toFixed(2));
+        alreadySettled = true;
+      } else if (levelEligible && ratePercent > 0 && basisUSD > 0) {
+        commissionUSD = Number(((basisUSD * ratePercent) / 100).toFixed(2));
+        alreadySettled = commissionUSD <= 0;
+      } else {
+        commissionUSD = 0;
+        alreadySettled = true;
+      }
+
+      const deterministicRefId = `mlm-${txKey}-L${level}`;
+      const inserted = await db
+        .insert(mlmReferrals)
+        .values({
+          refId: deterministicRefId,
+          ownerId: uplineUser.uid,
+          buyerWallet,
+          referrerWallet: currentRefWallet,
+          level,
+          totalInvestedUSD: Number(basisUSD.toFixed(2)),
+          tokensBought: nonNegNum(params.tokensBoughtUBTC),
+          commissionEarnedUSD: commissionUSD,
+          claimed: alreadySettled,
+          status: levelEligible || commissionUSD > 0 ? 'active' : 'pending',
+        })
+        .onConflictDoNothing({ target: mlmReferrals.refId })
+        .returning();
+
+      if (inserted.length > 0) {
+        createdRows.push(inserted[0]);
+      }
+
+      currentRefWallet = uplineUser.referredByWallet || '';
+    }
+
+    return createdRows;
+  } catch (error) {
+    console.error('Database query failed in distributeMlmUplinesInSql:', error);
+    throw new Error('Failed to distribute multi-level MLM referral bonuses.', { cause: error });
   }
 }
 
@@ -403,17 +664,45 @@ export async function recordMLMReferralInSql(
   }
 }
 
-export async function getUserMLMReferralsFromSql(uid: string): Promise<{
+export async function getUserMLMReferralsFromSql(
+  uid: string,
+  walletAddress = ''
+): Promise<{
   members: MLMDownlineMember[];
   unclaimedBonusUSD: number;
   claimHistory: MLMClaimRecord[];
 }> {
   try {
+    let resolvedWallet = isNonZeroWallet(walletAddress) ? walletAddress.trim() : '';
+    if (!resolvedWallet) {
+      const uRows = await db.select({ walletAddress: users.walletAddress }).from(users).where(eq(users.uid, uid)).limit(1);
+      if (uRows[0]?.walletAddress && isNonZeroWallet(uRows[0].walletAddress)) {
+        resolvedWallet = uRows[0].walletAddress.trim();
+      }
+    }
+    const cleanWallet = resolvedWallet ? resolvedWallet.toLowerCase() : '';
+    let placeholderOwner = '';
+    if (cleanWallet) {
+      const owners = await db
+        .select({ uid: users.uid })
+        .from(users)
+        .where(sql`lower(${users.walletAddress}) = ${cleanWallet}`)
+        .orderBy(asc(users.createdAt));
+      const primaryReal = owners.find((o) => !o.uid.startsWith('wallet-'));
+      if (!primaryReal || primaryReal.uid === uid) {
+        placeholderOwner = `wallet-${cleanWallet}`;
+      }
+    }
+
+    const ownerFilter = placeholderOwner
+      ? or(eq(mlmReferrals.ownerId, uid), eq(mlmReferrals.ownerId, placeholderOwner))
+      : eq(mlmReferrals.ownerId, uid);
+
     const [rows, withdrawTxRows] = await Promise.all([
       db
         .select()
         .from(mlmReferrals)
-        .where(eq(mlmReferrals.ownerId, uid))
+        .where(ownerFilter)
         .orderBy(desc(mlmReferrals.createdAt)),
       db
         .select()
@@ -438,7 +727,7 @@ export async function getUserMLMReferralsFromSql(uid: string): Promise<{
         tokensBought: Number(row.tokensBought) || 0,
         commissionEarnedUSD: comm,
         status: row.status === 'pending' ? 'pending' : 'active',
-        referredBy: 'You',
+        referredBy: Number(row.level) === 1 ? 'Direct' : `Level ${row.level}`,
         avatarSeed: wallet.charAt(2).toUpperCase() || 'U',
       };
     });
@@ -646,13 +935,28 @@ export async function getPublicPresaleStatsFromSql(callerWallet = ''): Promise<P
   }
 }
 
-export async function claimAllMLMReferralsInSql(uid: string): Promise<{ claimedCount: number; claimedUSD: number }> {
+export async function pingSqlHealth(): Promise<boolean> {
+  await db.execute(sql`SELECT 1`);
+  return true;
+}
+
+export async function claimAllMLMReferralsInSql(
+  uid: string,
+  walletAddress = ''
+): Promise<{ claimedCount: number; claimedUSD: number }> {
   try {
+    const cleanWallet = isNonZeroWallet(walletAddress) ? walletAddress.trim().toLowerCase() : '';
+    const placeholderOwner = cleanWallet ? `wallet-${cleanWallet}` : '';
+
     return await db.transaction(async (tx) => {
+      const ownerCond = placeholderOwner
+        ? or(eq(mlmReferrals.ownerId, uid), eq(mlmReferrals.ownerId, placeholderOwner))
+        : eq(mlmReferrals.ownerId, uid);
+
       const unclaimedRows = await tx
         .select()
         .from(mlmReferrals)
-        .where(and(eq(mlmReferrals.ownerId, uid), eq(mlmReferrals.claimed, false)));
+        .where(and(ownerCond, eq(mlmReferrals.claimed, false)));
 
       if (unclaimedRows.length === 0) {
         return { claimedCount: 0, claimedUSD: 0 };
@@ -669,7 +973,7 @@ export async function claimAllMLMReferralsInSql(uid: string): Promise<{ claimedC
           claimed: true,
           updatedAt: new Date(),
         })
-        .where(and(eq(mlmReferrals.ownerId, uid), eq(mlmReferrals.claimed, false)));
+        .where(and(ownerCond, eq(mlmReferrals.claimed, false)));
 
       return {
         claimedCount: unclaimedRows.length,

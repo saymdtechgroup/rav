@@ -7,6 +7,7 @@ import { requireAdmin, requireAuth, type AuthRequest } from './src/middleware/au
 import { getOrCreateUser } from './src/db/users.ts';
 import {
   claimAllMLMReferralsInSql,
+  distributeMlmUplinesInSql,
   ensureInvestorProfileAndPlanInSql,
   getAdminDashboardFromSql,
   getPresaleConfigFromSql,
@@ -14,8 +15,9 @@ import {
   getUserDirectSalesFromSql,
   getUserMLMReferralsFromSql,
   getUserSellPlanFromSql,
+  isWithdrawTxAlreadyRecordedInSql,
+  pingSqlHealth,
   recordDirectSaleInSql,
-  recordMLMReferralInSql,
   recordTransactionInSql,
   savePresaleConfigInSql,
   saveSellPlanInSql,
@@ -42,6 +44,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
 app.use(express.json({ limit: '1mb' }));
 
 function resolveAuthMeta(req: AuthRequest) {
@@ -53,6 +62,23 @@ function resolveAuthMeta(req: AuthRequest) {
     verifiedEmail: isAnon ? '' : user.email || '',
   };
 }
+
+// Public production health & database connectivity check
+app.get('/api/health', async (_req: Request, res: Response) => {
+  try {
+    await pingSqlHealth();
+    const signerInfo = getVoucherSignerInfo();
+    res.json({
+      ok: true,
+      db: 'connected',
+      voucherSignerConfigured: signerInfo.configured,
+      nodeEnv: process.env.NODE_ENV || 'development',
+    });
+  } catch (error) {
+    console.error('GET /api/health error:', error);
+    res.status(503).json({ ok: false, db: 'error' });
+  }
+});
 
 // Public read of global presale configuration
 app.get('/api/config', async (_req: Request, res: Response) => {
@@ -390,32 +416,53 @@ app.get('/api/mlm-referrals', requireAuth, async (req: AuthRequest, res: Respons
   }
 });
 
-// Record MLM referral commission entry (verified against BSC buy tx)
+// Server-computed 20-level MLM upline distribution (verified against BSC buy tx)
 app.post('/api/mlm-referrals', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const meta = resolveAuthMeta(req);
     const body = req.body || {};
     const cfg = await getPresaleConfigFromSql();
-    if (isValidAddress(cfg.presaleContract)) {
-      await verifyRouterTxOnBsc({
-        chainId: cfg.chainId,
-        txHash: String(body.txHash || ''),
-        presaleContract: cfg.presaleContract,
-        expectedEvent: 'PurchasedDirectUSDT',
-      });
+    const txHash = String(body.txHash || '').trim();
+    const buyerWalletHint = String(body.buyerWallet || '').trim();
+
+    if (!isValidAddress(cfg.presaleContract)) {
+      res.status(400).json({ error: 'Presale Router contract address is not configured.' });
+      return;
     }
-    const record = await recordMLMReferralInSql(
-      {
+
+    const verified = await verifyRouterTxOnBsc({
+      chainId: cfg.chainId,
+      txHash,
+      presaleContract: cfg.presaleContract,
+      expectedEvent: 'PurchasedDirectUSDT',
+      expectedActorWallet: isValidAddress(buyerWalletHint) ? buyerWalletHint : undefined,
+    });
+
+    if (!verified.purchased) {
+      res.status(400).json({ error: 'PurchasedDirectUSDT event missing from BSC transaction.' });
+      return;
+    }
+
+    const distributed = await distributeMlmUplinesInSql({
+      buyerInput: {
         uid: meta.uid,
         email: meta.verifiedEmail,
+        walletAddress: verified.purchased.buyer,
         authType: meta.authType,
       },
-      body
-    );
-    res.status(201).json({ referral: record });
+      txHash: verified.txHash,
+      buyerWallet: verified.purchased.buyer,
+      referrerWalletHint: typeof body.referrerWallet === 'string' ? body.referrerWallet : '',
+      usdtPaidUSD: verified.purchased.usdtPaidUSD,
+      tokensBoughtUBTC: verified.purchased.ubtcDelivered,
+      companyShareUSD: verified.companyGrossUSD ?? verified.purchased.usdtPaidUSD,
+      onChainReferral: verified.referralCredited,
+    });
+
+    res.status(201).json({ distributedCount: distributed.length, referrals: distributed });
   } catch (error) {
     console.error('POST /api/mlm-referrals error:', error);
-    const msg = error instanceof Error ? error.message : 'Failed to record MLM referral';
+    const msg = error instanceof Error ? error.message : 'Failed to distribute MLM referrals';
     res.status(400).json({ error: msg });
   }
 });
@@ -424,8 +471,14 @@ app.post('/api/mlm-referrals', requireAuth, async (req: AuthRequest, res: Respon
 app.post('/api/mlm-referrals/claim', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const cfg = await getPresaleConfigFromSql();
-    const txHash = String(req.body?.txHash || '');
-    const walletAddr = String(req.body?.walletAddress || '');
+    const txHash = String(req.body?.txHash || '').trim();
+    const walletAddr = String(req.body?.walletAddress || '').trim();
+
+    if (await isWithdrawTxAlreadyRecordedInSql(txHash)) {
+      res.status(400).json({ error: 'This withdrawal transaction hash has already been processed.' });
+      return;
+    }
+
     if (isValidAddress(cfg.presaleContract)) {
       try {
         await verifyRouterTxOnBsc({
@@ -445,7 +498,7 @@ app.post('/api/mlm-referrals/claim', requireAuth, async (req: AuthRequest, res: 
         });
       }
     }
-    const result = await claimAllMLMReferralsInSql(req.user!.uid);
+    const result = await claimAllMLMReferralsInSql(req.user!.uid, walletAddr);
     res.json(result);
   } catch (error) {
     console.error('POST /api/mlm-referrals/claim error:', error);
@@ -470,7 +523,7 @@ app.post('/api/vouchers/prepare', requireAuth, async (req: AuthRequest, res: Res
     let grossUSD = 0;
 
     if (source === 'mlm') {
-      const mlmData = await getUserMLMReferralsFromSql(meta.uid);
+      const mlmData = await getUserMLMReferralsFromSql(meta.uid, walletAddress);
       grossUSD = mlmData.unclaimedBonusUSD;
       if (grossUSD < 10) {
         res.status(400).json({ error: `Minimum withdrawal is $10.00 USDT (available: $${grossUSD.toFixed(2)}).` });
@@ -486,6 +539,7 @@ app.post('/api/vouchers/prepare', requireAuth, async (req: AuthRequest, res: Res
         claimType: claimType as 'first_salary' | 'monthly_salary' | 'royalty',
         targetId: String(body.targetId || ''),
         cycleMonth: body.cycleMonth !== undefined ? Number(body.cycleMonth) : undefined,
+        walletAddress,
       });
       grossUSD = eligible.rewardValueUSD;
     } else {
@@ -523,6 +577,11 @@ app.post('/api/vouchers/confirm', requireAuth, async (req: AuthRequest, res: Res
       return;
     }
 
+    if (await isWithdrawTxAlreadyRecordedInSql(txHash)) {
+      res.status(400).json({ error: 'This voucher transaction hash has already been confirmed.' });
+      return;
+    }
+
     const cfg = await getPresaleConfigFromSql();
     const verified = await verifyRouterTxOnBsc({
       chainId: cfg.chainId,
@@ -532,8 +591,19 @@ app.post('/api/vouchers/confirm', requireAuth, async (req: AuthRequest, res: Res
       expectedActorWallet: walletAddress || undefined,
     });
 
+    const onChainGross = verified.voucherWithdrawn?.grossUSDT || 0;
+
     if (source === 'mlm') {
-      const claimRes = await claimAllMLMReferralsInSql(meta.uid);
+      const mlmData = await getUserMLMReferralsFromSql(meta.uid, walletAddress);
+      if (mlmData.unclaimedBonusUSD < 10) {
+        res.status(400).json({ error: 'No eligible unclaimed MLM bonus ($10+) pending.' });
+        return;
+      }
+      if (onChainGross + 0.02 < mlmData.unclaimedBonusUSD) {
+        res.status(400).json({ error: 'Voucher withdrawal amount does not match unclaimed MLM balance.' });
+        return;
+      }
+      const claimRes = await claimAllMLMReferralsInSql(meta.uid, walletAddress);
       await recordTransactionInSql(
         {
           uid: meta.uid,
@@ -550,7 +620,7 @@ app.post('/api/vouchers/confirm', requireAuth, async (req: AuthRequest, res: Res
           tokensUBTC: 0,
           phaseId: Math.min(4, cfg.curPhase),
           phaseName: 'MLM Voucher Payout',
-          note: `On-chain VoucherWithdrawn · Gross $${verified.voucherWithdrawn?.grossUSDT.toFixed(2) || claimRes.claimedUSD.toFixed(2)} (5% fee deducted)`,
+          note: `On-chain VoucherWithdrawn · Gross $${onChainGross.toFixed(2)} (5% fee deducted)`,
         }
       );
       res.json({ confirmed: true, txHash, claimedUSD: claimRes.claimedUSD });
@@ -561,6 +631,16 @@ app.post('/api/vouchers/confirm', requireAuth, async (req: AuthRequest, res: Res
       const claimType = String(body.claimType || '');
       if (!['first_salary', 'monthly_salary', 'royalty'].includes(claimType)) {
         res.status(400).json({ error: 'Invalid reward claim type.' });
+        return;
+      }
+      const eligible = await validateRewardEligibilityInSql(meta.uid, {
+        claimType: claimType as 'first_salary' | 'monthly_salary' | 'royalty',
+        targetId: String(body.targetId || ''),
+        cycleMonth: body.cycleMonth !== undefined ? Number(body.cycleMonth) : undefined,
+        walletAddress,
+      });
+      if (onChainGross + 0.02 < eligible.rewardValueUSD) {
+        res.status(400).json({ error: 'Voucher withdrawal amount does not match eligible reward payout.' });
         return;
       }
       const claim = await claimRewardInSql(
@@ -653,13 +733,19 @@ app.get('/api/rewards/me', requireAuth, async (req: AuthRequest, res: Response) 
   }
 });
 
-// Server-validated reward/salary/fast-track claim persisted in PostgreSQL
+// Server-validated Fast-Track locked uBTC sprint bonus claim (USDT payouts strictly require /api/vouchers/*)
 app.post('/api/rewards/claim', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const meta = resolveAuthMeta(req);
     const body = req.body || {};
     const claimType = body.claimType;
-    if (!['first_salary', 'monthly_salary', 'royalty', 'fast_track'].includes(claimType)) {
+    if (['first_salary', 'monthly_salary', 'royalty'].includes(claimType)) {
+      res.status(400).json({
+        error: 'USDT salary and royalty payouts require on-chain EIP-712 Withdraw Voucher verification.',
+      });
+      return;
+    }
+    if (claimType !== 'fast_track') {
       res.status(400).json({ error: 'Invalid reward claim type' });
       return;
     }
@@ -671,7 +757,7 @@ app.post('/api/rewards/claim', requireAuth, async (req: AuthRequest, res: Respon
         authType: meta.authType,
       },
       {
-        claimType,
+        claimType: 'fast_track',
         targetId: String(body.targetId || ''),
         cycleMonth: body.cycleMonth !== undefined ? Number(body.cycleMonth) : undefined,
       }
@@ -692,6 +778,10 @@ app.post('/api/rewards/claim', requireAuth, async (req: AuthRequest, res: Respon
     console.error('POST /api/rewards/claim error:', error);
     res.status(isClientErr ? 400 : 500).json({ error: message });
   }
+});
+
+app.use('/api', (_req: Request, res: Response) => {
+  res.status(404).json({ error: 'API endpoint not found' });
 });
 
 async function startServer() {
