@@ -11,8 +11,17 @@ import {
   SellPlan,
   UserRewardsStatus,
 } from '../types/presale';
-import { executeWithdrawWithVoucherOnChain, LIVE_CONTRACT_DEFAULTS } from '../lib/bscMonitor';
-import { confirmWithdrawVoucherInBackend, prepareWithdrawVoucherInBackend } from '../lib/presaleDb';
+import {
+  executeWithdrawEarnedUSDTOnChain,
+  executeWithdrawWithVoucherOnChain,
+  LIVE_CONTRACT_DEFAULTS,
+} from '../lib/bscMonitor';
+import {
+  confirmWithdrawVoucherInBackend,
+  emitLedgerRefresh,
+  prepareWithdrawVoucherInBackend,
+  recordTransactionToDatabase,
+} from '../lib/presaleDb';
 
 interface ScreenMLMProps {
   walletConnected: boolean;
@@ -23,6 +32,8 @@ interface ScreenMLMProps {
   onOpenBuy: () => void;
   liveMembers?: MLMDownlineMember[];
   liveBonusClaimableUSD?: number;
+  onChainClaimableUSDT?: number;
+  onChainUpdated?: () => void;
   claimHistory?: MLMClaimRecord[];
   onClearLiveBonus?: (feeUSD?: number) => void;
   referredByWallet?: string;
@@ -40,6 +51,8 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
   onToggleWallet,
   liveMembers = [],
   liveBonusClaimableUSD = 0,
+  onChainClaimableUSDT = 0,
+  onChainUpdated,
   claimHistory = [],
   onClearLiveBonus,
   referredByWallet = '',
@@ -66,7 +79,10 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
 
   const claimableBalance = Number(liveBonusClaimableUSD.toFixed(2));
+  const onChainBalance = Number(Math.max(0, onChainClaimableUSDT).toFixed(2));
+  const totalClaimableBalance = Number((claimableBalance + onChainBalance).toFixed(2));
   const [isClaiming, setIsClaiming] = useState(false);
+  const [isWithdrawingOnChain, setIsWithdrawingOnChain] = useState(false);
   const [claimSuccessMsg, setClaimSuccessMsg] = useState<string | null>(null);
   const [claimErrorMsg, setClaimErrorMsg] = useState<string | null>(null);
 
@@ -268,6 +284,62 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
     }
   };
 
+  // Withdraw On-Chain L1 8% Referral + Direct Proceeds directly from Router ($10 Min + 5% Fee)
+  const handleWithdrawOnChainL1 = async () => {
+    if (!hasConnectedWallet) {
+      onToggleWallet();
+      return;
+    }
+    if (onChainBalance < 10) {
+      setClaimErrorMsg(
+        `Minimum withdrawal is $10.00 USDT (On-Chain L1 balance: $${onChainBalance.toFixed(2)}).`
+      );
+      setTimeout(() => setClaimErrorMsg(null), 5000);
+      return;
+    }
+
+    setIsWithdrawingOnChain(true);
+    setClaimErrorMsg(null);
+    setClaimSuccessMsg(null);
+    try {
+      const res = await executeWithdrawEarnedUSDTOnChain({
+        chainId: globalConfig?.chainId || 56,
+        presaleContract: globalConfig?.presaleContract || LIVE_CONTRACT_DEFAULTS.presaleContract,
+        usdtContract: globalConfig?.usdtContract || LIVE_CONTRACT_DEFAULTS.usdtContract,
+      });
+
+      const grossAmount = res.grossUSDT || onChainBalance;
+      const feeAmount = res.feeUSDT || Number((grossAmount * 0.05).toFixed(2));
+      const netAmount = res.netUSDT || Number((grossAmount - feeAmount).toFixed(2));
+
+      if (firebaseUser) {
+        await recordTransactionToDatabase(firebaseUser, {
+          walletAddress,
+          txHash: res.txHash,
+          type: 'withdraw',
+          currency: 'USDT',
+          amountUSD: netAmount,
+          tokensUBTC: 0,
+          phaseId: Math.min(4, globalConfig?.curPhase || 0),
+          phaseName: 'L1 On-Chain Referral',
+          note: `On-chain L1/Direct proceeds · Gross $${grossAmount.toFixed(2)} - 5% Fee $${feeAmount.toFixed(2)}`,
+        }).catch(() => {});
+        emitLedgerRefresh();
+      }
+
+      onChainUpdated?.();
+      setClaimSuccessMsg(
+        `🎉 Withdrawn $${netAmount.toFixed(2)} Net USDT from On-Chain L1! (Gross $${grossAmount.toFixed(2)} - 5% Fee $${feeAmount.toFixed(2)}) · Tx: ${res.txHash.slice(0, 12)}…`
+      );
+      setTimeout(() => setClaimSuccessMsg(null), 7000);
+    } catch (err) {
+      setClaimErrorMsg(err instanceof Error ? err.message : 'On-chain L1 withdrawal failed.');
+      setTimeout(() => setClaimErrorMsg(null), 7000);
+    } finally {
+      setIsWithdrawingOnChain(false);
+    }
+  };
+
   // Calculate simulated projection across all 20 levels (Hybrid Pro 17.5% Plan)
   // L1: 8%, L2: 3%, L3: 1.5%, L4-5: 1.0%, L6-10: 0.4%, L11-20: 0.1%
   const projectedIncome = useMemo(() => {
@@ -343,7 +415,7 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <a
               href="#rewards"
               className="px-3 py-1.5 rounded-xl bg-[#173246] hover:bg-[#0b7f86] border border-[#1d3a4c] text-xs font-semibold text-[#3ddbd0] hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
@@ -351,19 +423,38 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
             >
               <span>{unlockedRankBadge}</span>
             </a>
-            <button
-              type="button"
-              onClick={handleClaimIncome}
-              disabled={claimableBalance < 10 || isClaiming}
-              title="Min $10 USDT withdrawal · 5% Admin Fee deducted"
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-md cursor-pointer flex items-center gap-1.5 tabular-nums ${
-                claimableBalance >= 10
-                  ? 'bg-gradient-to-r from-[#0b7f86] to-[#34e0a1] hover:brightness-110 active:scale-95 text-white'
-                  : 'bg-[#173246] text-[#8fb0b8] cursor-not-allowed opacity-60'
-              }`}
-            >
-              {isClaiming ? 'Claiming…' : `⚡ Claim $${(claimableBalance * 0.95).toFixed(2)} Net (5% Fee)`}
-            </button>
+            {onChainBalance >= 10 && (
+              <button
+                type="button"
+                onClick={handleWithdrawOnChainL1}
+                disabled={isWithdrawingOnChain}
+                title="Withdraw On-Chain L1 Referral + Direct USDT (5% Admin Fee deducted)"
+                className="px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-md cursor-pointer flex items-center gap-1.5 tabular-nums bg-gradient-to-r from-[#0b7f86] to-[#34e0a1] hover:brightness-110 active:scale-95 text-white"
+              >
+                {isWithdrawingOnChain
+                  ? 'Withdrawing…'
+                  : `⚡ Withdraw L1 $${(onChainBalance * 0.95).toFixed(2)} Net`}
+              </button>
+            )}
+            {(claimableBalance >= 10 || onChainBalance < 10) && (
+              <button
+                type="button"
+                onClick={handleClaimIncome}
+                disabled={claimableBalance < 10 || isClaiming}
+                title={`Min $10 USDT withdrawal · L1 On-Chain: $${onChainBalance.toFixed(2)} | L2–20 Voucher: $${claimableBalance.toFixed(2)}`}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-md cursor-pointer flex items-center gap-1.5 tabular-nums ${
+                  claimableBalance >= 10
+                    ? 'bg-gradient-to-r from-[#0b7f86] to-[#34e0a1] hover:brightness-110 active:scale-95 text-white'
+                    : 'bg-[#173246] text-[#8fb0b8] cursor-not-allowed opacity-70'
+                }`}
+              >
+                {isClaiming
+                  ? 'Claiming…'
+                  : claimableBalance >= 10
+                  ? `⚡ Claim $${(claimableBalance * 0.95).toFixed(2)} Net (5% Fee)`
+                  : `Min $10 ($${totalClaimableBalance.toFixed(2)} Ready)`}
+              </button>
+            )}
           </div>
         </div>
 
@@ -544,9 +635,11 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
         <div className="bg-[#0f2536] border border-[#1d3a4c] rounded-2xl p-3.5 sm:p-4 text-center flex flex-col justify-between min-h-[96px]">
           <span className="text-[11px] text-[#8fb0b8] block font-medium">Claimable Balance</span>
           <b className="text-xl sm:text-2xl font-extrabold text-white font-display block my-0.5">
-            ${claimableBalance.toFixed(2)}
+            ${totalClaimableBalance.toFixed(2)}
           </b>
-          <span className="text-[10px] text-[#ffb347] block font-medium">Instant USDT Payout</span>
+          <span className="text-[10px] text-[#ffb347] block font-medium">
+            L1 On-Chain: ${onChainBalance.toFixed(2)} · L2–20: ${claimableBalance.toFixed(2)}
+          </span>
         </div>
       </div>
 

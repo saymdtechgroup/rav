@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import { users } from './schema.ts';
 
@@ -26,7 +27,8 @@ export async function getOrCreateUser(input: UpsertUserInput) {
     authType === 'wallet' && walletAddress
       ? `Wallet ${walletAddress.slice(0, 6)}…${walletAddress.slice(-4)}`
       : 'Investor';
-  const displayName = clampStr(input.displayName, 80) || fallbackName;
+  const explicitName = clampStr(input.displayName, 80);
+  const displayName = explicitName || fallbackName;
 
   try {
     const result = await db
@@ -43,11 +45,18 @@ export async function getOrCreateUser(input: UpsertUserInput) {
       .onConflictDoUpdate({
         target: users.uid,
         set: {
-          displayName,
-          email,
-          walletAddress,
-          referredByWallet,
-          directSellerWallet,
+          displayName:
+            explicitName && explicitName !== 'Investor'
+              ? explicitName
+              : sql`COALESCE(NULLIF(${users.displayName}, ''), ${displayName})`,
+          email: email ? email : sql`${users.email}`,
+          walletAddress: walletAddress ? walletAddress : sql`${users.walletAddress}`,
+          referredByWallet: referredByWallet
+            ? referredByWallet
+            : sql`${users.referredByWallet}`,
+          directSellerWallet: directSellerWallet
+            ? directSellerWallet
+            : sql`${users.directSellerWallet}`,
           authType,
           updatedAt: new Date(),
         },

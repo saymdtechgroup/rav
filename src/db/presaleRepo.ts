@@ -12,6 +12,7 @@ import {
 import { getOrCreateUser, type UpsertUserInput } from './users.ts';
 import { getRewardConfigFromSql } from './rewardsRepo.ts';
 import { DEFAULT_MLM_CONFIG } from '../data/rewardDefaults.ts';
+import { fetchRecentPurchasesFromBsc } from '../lib/bscVerify.ts';
 import type {
   AdminInvestorRecord,
   DirectBuyerSaleRecord,
@@ -534,19 +535,27 @@ export async function distributeMlmUplinesInSql(params: {
       if (!uplineUser) break;
 
       const [planRows, directsRows] = await Promise.all([
-        db.select().from(sellPlans).where(eq(sellPlans.ownerId, uplineUser.uid)).limit(1),
+        db
+          .select()
+          .from(sellPlans)
+          .where(or(eq(sellPlans.ownerId, uplineUser.uid), sql`lower(${sellPlans.walletAddress}) = ${refLower}`)),
         db
           .select({ count: sql<number>`count(*)` })
           .from(mlmReferrals)
-          .where(and(eq(mlmReferrals.ownerId, uplineUser.uid), eq(mlmReferrals.level, 1))),
+          .where(
+            and(
+              or(eq(mlmReferrals.ownerId, uplineUser.uid), sql`lower(${mlmReferrals.referrerWallet}) = ${refLower}`),
+              eq(mlmReferrals.level, 1)
+            )
+          ),
       ]);
 
-      const uplinePlan = planRows[0];
-      const uplineSelfInvestUSD = uplinePlan
-        ? Number(((Number(uplinePlan.tokensHeld) || 0) * (Number(uplinePlan.buyPrice) || 0.5)).toFixed(2))
-        : 0;
-      const uplineHeldUBTC = Number(uplinePlan?.tokensHeld || 0);
-      const uplinePlanLocked = Boolean(uplinePlan?.planLocked);
+      const uplineSelfInvestUSD = planRows.reduce((best, row) => {
+        const val = Number(((Number(row.tokensHeld) || 0) * (Number(row.buyPrice) || 0.5)).toFixed(2));
+        return val > best ? val : best;
+      }, 0);
+      const uplineHeldUBTC = planRows.reduce((best, row) => Math.max(best, Number(row.tokensHeld) || 0), 0);
+      const uplinePlanLocked = planRows.some((row) => Boolean(row.planLocked));
       const uplineDirectsCount = Number(directsRows[0]?.count || 0);
 
       const rule = mlmCfg.levelRules?.find((r) => r.level === level);
@@ -673,29 +682,25 @@ export async function getUserMLMReferralsFromSql(
   claimHistory: MLMClaimRecord[];
 }> {
   try {
-    let resolvedWallet = isNonZeroWallet(walletAddress) ? walletAddress.trim() : '';
-    if (!resolvedWallet) {
-      const uRows = await db.select({ walletAddress: users.walletAddress }).from(users).where(eq(users.uid, uid)).limit(1);
-      if (uRows[0]?.walletAddress && isNonZeroWallet(uRows[0].walletAddress)) {
-        resolvedWallet = uRows[0].walletAddress.trim();
-      }
-    }
+    const uRows = await db
+      .select({ walletAddress: users.walletAddress })
+      .from(users)
+      .where(eq(users.uid, uid))
+      .limit(1);
+    const dbWallet = uRows[0]?.walletAddress && isNonZeroWallet(uRows[0].walletAddress)
+      ? uRows[0].walletAddress.trim()
+      : '';
+    const hintWallet = isNonZeroWallet(walletAddress) ? walletAddress.trim() : '';
+    const resolvedWallet = dbWallet || hintWallet;
     const cleanWallet = resolvedWallet ? resolvedWallet.toLowerCase() : '';
-    let placeholderOwner = '';
-    if (cleanWallet) {
-      const owners = await db
-        .select({ uid: users.uid })
-        .from(users)
-        .where(sql`lower(${users.walletAddress}) = ${cleanWallet}`)
-        .orderBy(asc(users.createdAt));
-      const primaryReal = owners.find((o) => !o.uid.startsWith('wallet-'));
-      if (!primaryReal || primaryReal.uid === uid) {
-        placeholderOwner = `wallet-${cleanWallet}`;
-      }
-    }
+    const placeholderOwner = cleanWallet ? `wallet-${cleanWallet}` : '';
 
-    const ownerFilter = placeholderOwner
-      ? or(eq(mlmReferrals.ownerId, uid), eq(mlmReferrals.ownerId, placeholderOwner))
+    const ownerFilter = cleanWallet
+      ? or(
+          eq(mlmReferrals.ownerId, uid),
+          eq(mlmReferrals.ownerId, placeholderOwner),
+          sql`lower(${mlmReferrals.referrerWallet}) = ${cleanWallet}`
+        )
       : eq(mlmReferrals.ownerId, uid);
 
     const [rows, withdrawTxRows] = await Promise.all([
@@ -707,7 +712,17 @@ export async function getUserMLMReferralsFromSql(
       db
         .select()
         .from(transactions)
-        .where(and(eq(transactions.ownerId, uid), eq(transactions.type, 'withdraw')))
+        .where(
+          and(
+            cleanWallet
+              ? or(
+                  eq(transactions.ownerId, uid),
+                  sql`lower(${transactions.walletAddress}) = ${cleanWallet}`
+                )
+              : eq(transactions.ownerId, uid),
+            eq(transactions.type, 'withdraw')
+          )
+        )
         .orderBy(desc(transactions.createdAt))
         .limit(30),
     ]);
@@ -765,7 +780,10 @@ export async function getUserDirectSalesFromSql(
       .from(directSales)
       .where(
         cleanWallet
-          ? or(eq(directSales.ownerId, uid), eq(directSales.sellerWallet, walletAddress))
+          ? or(
+              eq(directSales.ownerId, uid),
+              sql`lower(${directSales.sellerWallet}) = ${cleanWallet}`
+            )
           : eq(directSales.ownerId, uid)
       )
       .orderBy(desc(directSales.createdAt))
@@ -945,12 +963,25 @@ export async function claimAllMLMReferralsInSql(
   walletAddress = ''
 ): Promise<{ claimedCount: number; claimedUSD: number }> {
   try {
-    const cleanWallet = isNonZeroWallet(walletAddress) ? walletAddress.trim().toLowerCase() : '';
+    const uRows = await db
+      .select({ walletAddress: users.walletAddress })
+      .from(users)
+      .where(eq(users.uid, uid))
+      .limit(1);
+    const dbWallet = uRows[0]?.walletAddress && isNonZeroWallet(uRows[0].walletAddress)
+      ? uRows[0].walletAddress.trim()
+      : '';
+    const resolvedWallet = dbWallet || (isNonZeroWallet(walletAddress) ? walletAddress.trim() : '');
+    const cleanWallet = resolvedWallet ? resolvedWallet.toLowerCase() : '';
     const placeholderOwner = cleanWallet ? `wallet-${cleanWallet}` : '';
 
     return await db.transaction(async (tx) => {
-      const ownerCond = placeholderOwner
-        ? or(eq(mlmReferrals.ownerId, uid), eq(mlmReferrals.ownerId, placeholderOwner))
+      const ownerCond = cleanWallet
+        ? or(
+            eq(mlmReferrals.ownerId, uid),
+            eq(mlmReferrals.ownerId, placeholderOwner),
+            sql`lower(${mlmReferrals.referrerWallet}) = ${cleanWallet}`
+          )
         : eq(mlmReferrals.ownerId, uid);
 
       const unclaimedRows = await tx
@@ -1216,3 +1247,144 @@ export async function getAdminDashboardFromSql() {
     throw new Error('Failed to load admin dashboard records.', { cause: error });
   }
 }
+
+let bscSyncInFlight: Promise<{ syncedPurchases: number; syncedReferrals: number }> | null = null;
+let lastBscSyncAt = 0;
+let lastBscSyncedBlock = 0;
+
+export async function syncRecentBscReferralsToSql(params: {
+  chainId: number;
+  presaleContract: string;
+  force?: boolean;
+}): Promise<{ syncedPurchases: number; syncedReferrals: number }> {
+  const routerAddr = clampStr(params.presaleContract, 64);
+  if (!isNonZeroWallet(routerAddr)) {
+    return { syncedPurchases: 0, syncedReferrals: 0 };
+  }
+
+  const now = Date.now();
+  if (!params.force && now - lastBscSyncAt < 30_000) {
+    return { syncedPurchases: 0, syncedReferrals: 0 };
+  }
+
+  if (bscSyncInFlight) {
+    return bscSyncInFlight;
+  }
+
+  bscSyncInFlight = (async () => {
+    let syncedPurchases = 0;
+    let syncedReferrals = 0;
+    try {
+      const { latestBlock, purchases } = await fetchRecentPurchasesFromBsc({
+        chainId: params.chainId,
+        presaleContract: routerAddr,
+        lookbackBlocks: lastBscSyncedBlock > 0 ? undefined : 300_000,
+        fromBlock: lastBscSyncedBlock > 0 ? Math.max(0, lastBscSyncedBlock - 25) : undefined,
+      });
+
+      for (const p of purchases) {
+        const cleanTx = p.txHash.toLowerCase();
+        const buyerLower = p.buyer.toLowerCase();
+        const buyerMatches = await db
+          .select()
+          .from(users)
+          .where(sql`lower(${users.walletAddress}) = ${buyerLower}`)
+          .orderBy(asc(users.createdAt));
+
+        const buyerUser =
+          buyerMatches.find((u) => !u.uid.startsWith('wallet-')) ||
+          buyerMatches[0] ||
+          (await getOrCreateUser({
+            uid: `wallet-${buyerLower}`,
+            displayName: maskWalletAddress(p.buyer),
+            walletAddress: p.buyer,
+            referredByWallet: isNonZeroWallet(p.referrerOnChain) ? p.referrerOnChain : '',
+            authType: 'wallet',
+          }));
+
+        const effectiveRef =
+          isNonZeroWallet(p.referrerOnChain)
+            ? p.referrerOnChain
+            : isNonZeroWallet(buyerUser.referredByWallet)
+            ? buyerUser.referredByWallet
+            : '';
+
+        if (isNonZeroWallet(effectiveRef)) {
+          const existingL1 = await db
+            .select({ id: mlmReferrals.id })
+            .from(mlmReferrals)
+            .where(eq(mlmReferrals.refId, `mlm-${cleanTx}-L1`))
+            .limit(1);
+
+          if (existingL1.length === 0) {
+            const created = await distributeMlmUplinesInSql({
+              buyerInput: {
+                uid: buyerUser.uid,
+                displayName: buyerUser.displayName,
+                email: buyerUser.email,
+                walletAddress: p.buyer,
+                referredByWallet: effectiveRef,
+                authType: buyerUser.authType === 'google' ? 'google' : 'wallet',
+              },
+              txHash: cleanTx,
+              buyerWallet: p.buyer,
+              referrerWalletHint: effectiveRef,
+              usdtPaidUSD: p.usdtPaidUSD,
+              tokensBoughtUBTC: p.ubtcDelivered,
+              companyShareUSD: p.companyGrossUSD,
+              onChainReferral: p.referralCredited,
+            });
+            syncedPurchases += 1;
+            syncedReferrals += created.length;
+          }
+        }
+
+        const existingTx = await db
+          .select({ id: transactions.id })
+          .from(transactions)
+          .where(and(eq(transactions.type, 'buy'), sql`lower(${transactions.txHash}) = ${cleanTx}`))
+          .limit(1);
+
+        if (existingTx.length === 0) {
+          await recordTransactionInSql(
+            {
+              uid: buyerUser.uid,
+              displayName: buyerUser.displayName,
+              email: buyerUser.email,
+              walletAddress: p.buyer,
+              referredByWallet: effectiveRef,
+              authType: buyerUser.authType === 'google' ? 'google' : 'wallet',
+            },
+            {
+              walletAddress: p.buyer,
+              txHash: cleanTx,
+              type: 'buy',
+              currency: 'USDT',
+              amountUSD: p.usdtPaidUSD,
+              tokensUBTC: p.ubtcDelivered,
+              phaseId: Math.max(0, Math.min(3, Number(p.phase) || 0)),
+              phaseName: `Phase ${(Number(p.phase) || 0) + 1}`,
+              referrerWallet: effectiveRef,
+              note: 'Auto-synced from BSC Router event',
+            }
+          );
+        }
+      }
+
+      if (latestBlock > lastBscSyncedBlock) {
+        lastBscSyncedBlock = latestBlock;
+      }
+      lastBscSyncAt = Date.now();
+      return { syncedPurchases, syncedReferrals };
+    } catch (error) {
+      lastBscSyncAt = Date.now() - 20_000;
+      console.warn('BSC referral backfill warning:', error instanceof Error ? error.message : error);
+      return { syncedPurchases, syncedReferrals };
+    } finally {
+      bscSyncInFlight = null;
+    }
+  })();
+
+  return bscSyncInFlight;
+}
+

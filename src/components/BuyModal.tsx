@@ -77,6 +77,8 @@ export const BuyModal: React.FC<BuyModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    setRefInput(referredByWallet);
+    setSellerInput(directSellerWallet);
     let active = true;
     const fetchLivePrices = async () => {
       try {
@@ -277,6 +279,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
 
       onTokensPurchased(actualTokens, actualUSD, {
         txHash: chainRes.txHash,
+        buyerAddress: chainRes.buyerAddress,
         currency: 'USDT',
         buyerRole: 'self',
         directSellerUsed: useDirectSellerLink && isPresalePhase && actualSellerTokens > 0,

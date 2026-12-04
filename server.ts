@@ -21,6 +21,7 @@ import {
   recordTransactionInSql,
   savePresaleConfigInSql,
   saveSellPlanInSql,
+  syncRecentBscReferralsToSql,
   validateSellPlanLockRules,
 } from './src/db/presaleRepo.ts';
 import {
@@ -405,10 +406,23 @@ app.post('/api/direct-sales', requireAuth, async (req: AuthRequest, res: Respons
   }
 });
 
-// Get authenticated user's MLM referrals & unclaimed balance
+// Get authenticated user's MLM referrals & unclaimed balance (auto-backfills recent BSC events)
 app.get('/api/mlm-referrals', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const data = await getUserMLMReferralsFromSql(req.user!.uid);
+    const walletParam = typeof req.query?.wallet === 'string' ? req.query.wallet.trim() : '';
+    const safeWallet = isValidAddress(walletParam) ? walletParam : '';
+    try {
+      const cfg = await getPresaleConfigFromSql();
+      if (isValidAddress(cfg.presaleContract)) {
+        await syncRecentBscReferralsToSql({
+          chainId: cfg.chainId,
+          presaleContract: cfg.presaleContract,
+        });
+      }
+    } catch (syncErr) {
+      console.warn('GET /api/mlm-referrals BSC backfill warning:', syncErr);
+    }
+    const data = await getUserMLMReferralsFromSql(req.user!.uid, safeWallet);
     res.json(data);
   } catch (error) {
     console.error('GET /api/mlm-referrals error:', error);
@@ -725,7 +739,20 @@ app.post('/api/rewards/config/reset', requireAuth, requireAdmin, async (req: Aut
 // Authenticated user's live PostgreSQL rank, volume & claim history
 app.get('/api/rewards/me', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const status = await getUserRewardsStatusFromSql(req.user!.uid);
+    const walletParam = typeof req.query?.wallet === 'string' ? req.query.wallet.trim() : '';
+    const safeWallet = isValidAddress(walletParam) ? walletParam : '';
+    try {
+      const cfg = await getPresaleConfigFromSql();
+      if (isValidAddress(cfg.presaleContract)) {
+        await syncRecentBscReferralsToSql({
+          chainId: cfg.chainId,
+          presaleContract: cfg.presaleContract,
+        });
+      }
+    } catch (syncErr) {
+      console.warn('GET /api/rewards/me BSC backfill warning:', syncErr);
+    }
+    const status = await getUserRewardsStatusFromSql(req.user!.uid, safeWallet);
     res.json({ status });
   } catch (error) {
     console.error('GET /api/rewards/me error:', error);
@@ -804,6 +831,25 @@ async function startServer() {
 
   app.listen(port, '0.0.0.0', () => {
     console.log(`Server listening on http://0.0.0.0:${port}`);
+    void (async () => {
+      try {
+        const cfg = await getPresaleConfigFromSql();
+        if (isValidAddress(cfg.presaleContract)) {
+          const synced = await syncRecentBscReferralsToSql({
+            chainId: cfg.chainId,
+            presaleContract: cfg.presaleContract,
+            force: true,
+          });
+          if (synced.syncedPurchases > 0 || synced.syncedReferrals > 0) {
+            console.log(
+              `BSC referral startup backfill synced ${synced.syncedPurchases} buy(s) / ${synced.syncedReferrals} MLM row(s).`
+            );
+          }
+        }
+      } catch (err) {
+        console.warn('Initial BSC referral backfill skipped:', err instanceof Error ? err.message : err);
+      }
+    })();
   });
 }
 

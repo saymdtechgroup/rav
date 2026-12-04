@@ -470,3 +470,220 @@ export async function readWalletPresaleStateOnBsc(params: {
     };
   });
 }
+
+export interface OnChainPurchaseEventRecord {
+  txHash: string;
+  blockNumber: number;
+  buyer: string;
+  phase: number;
+  usdtPaidUSD: number;
+  ubtcDelivered: number;
+  depositWalletReceivedUSD: number;
+  referrerOnChain: string;
+  companyGrossUSD: number;
+  referralCredited?: {
+    referrer: string;
+    buyer: string;
+    commissionBasisUSD: number;
+    commissionUSD: number;
+  };
+}
+
+export async function fetchRecentPurchasesFromBsc(params: {
+  chainId: number;
+  presaleContract: string;
+  lookbackBlocks?: number;
+  fromBlock?: number;
+}): Promise<{ latestBlock: number; purchases: OnChainPurchaseEventRecord[] }> {
+  const routerAddr = String(params.presaleContract || '').trim();
+  if (!isValidAddress(routerAddr)) {
+    return { latestBlock: 0, purchases: [] };
+  }
+
+  const urls = [
+    ...(process.env.BSC_RPC_URL ? [process.env.BSC_RPC_URL.trim()] : []),
+    params.chainId === 97 ? 'https://bsc-testnet-rpc.publicnode.com' : 'https://bsc-rpc.publicnode.com',
+    params.chainId === 97 ? 'https://data-seed-prebsc-1-s1.binance.org:8545/' : 'https://bsc-dataseed.binance.org/',
+  ];
+
+  let rpcUrl = '';
+  let latestBlock = 0;
+  for (const url of urls) {
+    if (!url) continue;
+    try {
+      const provider = new JsonRpcProvider(url, params.chainId === 97 ? 97 : 56, { staticNetwork: true, batchMaxCount: 1 });
+      latestBlock = await provider.getBlockNumber();
+      if (latestBlock > 0) {
+        rpcUrl = url;
+        break;
+      }
+    } catch {
+      // try next rpc
+    }
+  }
+
+  if (!rpcUrl || latestBlock <= 0) {
+    return { latestBlock: 0, purchases: [] };
+  }
+
+  const provider = new JsonRpcProvider(rpcUrl, params.chainId === 97 ? 97 : 56, { staticNetwork: true, batchMaxCount: 1 });
+  const routerRead = new Contract(
+    routerAddr,
+    [
+      'function usdtDecimals() view returns (uint8)',
+      'function userReferrer(address) view returns (address)',
+    ],
+    provider
+  );
+
+  let usdtDecimals = 18;
+  try {
+    usdtDecimals = Number(await routerRead.usdtDecimals()) || 18;
+  } catch {
+    usdtDecimals = 18;
+  }
+
+  const startBlock =
+    params.fromBlock && params.fromBlock > 0
+      ? Math.min(params.fromBlock, latestBlock)
+      : Math.max(0, latestBlock - (params.lookbackBlocks ?? 180_000));
+
+  const chunks: Array<[number, number]> = [];
+  const chunkSize = 9_500;
+  for (let to = latestBlock; to >= startBlock; to -= chunkSize) {
+    const from = Math.max(startBlock, to - chunkSize + 1);
+    chunks.push([from, to]);
+    if (from === 0) break;
+  }
+
+  const rawLogs: Array<{ topics: string[]; data: string; transactionHash: string; blockNumber: string }> = [];
+  for (let i = 0; i < chunks.length; i += 6) {
+    const batch = chunks.slice(i, i + 6).map(([from, to]) =>
+      fetch(rpcUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'eth_getLogs',
+          params: [
+            {
+              address: routerAddr,
+              fromBlock: '0x' + from.toString(16),
+              toBlock: '0x' + to.toString(16),
+            },
+          ],
+        }),
+      })
+        .then((r) => r.json())
+        .then((r) => (Array.isArray(r?.result) ? r.result : []))
+        .catch(() => [])
+    );
+    const settled = await Promise.all(batch);
+    for (const arr of settled) rawLogs.push(...arr);
+  }
+
+  if (rawLogs.length === 0) {
+    return { latestBlock, purchases: [] };
+  }
+
+  const byTx = new Map<
+    string,
+    {
+      blockNumber: number;
+      purchased?: {
+        buyer: string;
+        phase: number;
+        usdtPaidUSD: number;
+        ubtcDelivered: number;
+        depositWalletReceivedUSD: number;
+      };
+      sellerSettledUSD: number;
+      referralCredited?: {
+        referrer: string;
+        buyer: string;
+        commissionBasisUSD: number;
+        commissionUSD: number;
+      };
+    }
+  >();
+
+  for (const log of rawLogs) {
+    try {
+      const parsed = routerIface.parseLog({ topics: [...log.topics], data: log.data });
+      if (!parsed) continue;
+      const txHash = String(log.transactionHash || '').toLowerCase();
+      if (!txHash) continue;
+      const entry = byTx.get(txHash) || {
+        blockNumber: parseInt(String(log.blockNumber || '0x0'), 16) || 0,
+        sellerSettledUSD: 0,
+      };
+      if (parsed.name === 'PurchasedDirectUSDT') {
+        entry.purchased = {
+          buyer: String(parsed.args[0]),
+          phase: Number(parsed.args[1]),
+          usdtPaidUSD: Number(formatUnits(BigInt(parsed.args[2]), usdtDecimals)),
+          ubtcDelivered: Number(formatUnits(BigInt(parsed.args[3]), 18)),
+          depositWalletReceivedUSD: Number(formatUnits(BigInt(parsed.args[5]), usdtDecimals)),
+        };
+      } else if (parsed.name === 'DirectSellerSettled' || parsed.name === 'FIFOOrderFilled') {
+        const sellerNet = Number(formatUnits(BigInt(parsed.args[5]), usdtDecimals));
+        const royalty = Number(formatUnits(BigInt(parsed.args[6]), usdtDecimals));
+        const poolAdd = Number(formatUnits(BigInt(parsed.args[7]), usdtDecimals));
+        entry.sellerSettledUSD += sellerNet + royalty + poolAdd;
+      } else if (parsed.name === 'ReferralCredited') {
+        entry.referralCredited = {
+          referrer: String(parsed.args[0]),
+          buyer: String(parsed.args[1]),
+          commissionBasisUSD: Number(formatUnits(BigInt(parsed.args[2]), usdtDecimals)),
+          commissionUSD: Number(formatUnits(BigInt(parsed.args[3]), usdtDecimals)),
+        };
+      }
+      byTx.set(txHash, entry);
+    } catch {
+      // ignore unparsed logs
+    }
+  }
+
+  const purchases: OnChainPurchaseEventRecord[] = [];
+  const buyerRefCache = new Map<string, string>();
+
+  for (const [txHash, item] of byTx.entries()) {
+    if (!item.purchased) continue;
+    const buyerLower = item.purchased.buyer.toLowerCase();
+    let refOnChain = item.referralCredited?.referrer || buyerRefCache.get(buyerLower) || '';
+    if (!refOnChain) {
+      try {
+        refOnChain = String(await routerRead.userReferrer(item.purchased.buyer));
+        buyerRefCache.set(buyerLower, refOnChain);
+      } catch {
+        refOnChain = '';
+      }
+    }
+
+    const companyFromReceipt = Number(
+      (item.purchased.depositWalletReceivedUSD + (item.referralCredited?.commissionUSD || 0)).toFixed(2)
+    );
+    const companyGrossUSD =
+      companyFromReceipt > 0
+        ? companyFromReceipt
+        : Math.max(0, Number((item.purchased.usdtPaidUSD - item.sellerSettledUSD).toFixed(2)));
+
+    purchases.push({
+      txHash,
+      blockNumber: item.blockNumber,
+      buyer: item.purchased.buyer,
+      phase: item.purchased.phase,
+      usdtPaidUSD: item.purchased.usdtPaidUSD,
+      ubtcDelivered: item.purchased.ubtcDelivered,
+      depositWalletReceivedUSD: item.purchased.depositWalletReceivedUSD,
+      referrerOnChain: refOnChain,
+      companyGrossUSD,
+      referralCredited: item.referralCredited,
+    });
+  }
+
+  purchases.sort((a, b) => a.blockNumber - b.blockNumber);
+  return { latestBlock, purchases };
+}
+

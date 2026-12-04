@@ -17,7 +17,7 @@ import {
 
 const REFRESH_EVENT = 'ubtc:ledger-updated';
 
-function emitLedgerRefresh() {
+export function emitLedgerRefresh() {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(REFRESH_EVENT));
   }
@@ -93,6 +93,7 @@ export async function saveProfileToDatabase(
     user,
     body: profile,
   });
+  emitLedgerRefresh();
 }
 
 export async function saveSellPlanToDatabase(
@@ -284,17 +285,19 @@ export function subscribeToMLMReferrals(
     members: MLMDownlineMember[],
     unclaimedBonusUSD: number,
     claimHistory: MLMClaimRecord[]
-  ) => void
+  ) => void,
+  walletAddress = ''
 ): () => void {
   let active = true;
 
   const pull = async () => {
     try {
+      const qs = walletAddress ? `?wallet=${encodeURIComponent(walletAddress)}` : '';
       const data = await apiRequest<{
         members: MLMDownlineMember[];
         unclaimedBonusUSD: number;
         claimHistory?: MLMClaimRecord[];
-      }>('/api/mlm-referrals', { user });
+      }>(`/api/mlm-referrals${qs}`, { user });
       if (active) {
         onUpdate(data.members || [], data.unclaimedBonusUSD || 0, data.claimHistory || []);
       }
@@ -514,13 +517,15 @@ export async function resetRewardConfigInDatabase(
 
 export function subscribeToUserRewardsStatus(
   user: User,
-  onUpdate: (status: UserRewardsStatus) => void
+  onUpdate: (status: UserRewardsStatus) => void,
+  walletAddress = ''
 ): () => void {
   let active = true;
 
   const pull = async () => {
     try {
-      const data = await apiRequest<{ status: UserRewardsStatus }>('/api/rewards/me', { user });
+      const qs = walletAddress ? `?wallet=${encodeURIComponent(walletAddress)}` : '';
+      const data = await apiRequest<{ status: UserRewardsStatus }>(`/api/rewards/me${qs}`, { user });
       if (active && data.status) {
         onUpdate(data.status);
       }

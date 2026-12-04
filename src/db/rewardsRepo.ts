@@ -284,27 +284,27 @@ export async function getUserRewardsStatusFromSql(
       : /^0x[a-fA-F0-9]{40}$/.test(walletAddressHint)
       ? walletAddressHint
       : '';
-    const lowerWallet = effectiveWallet ? effectiveWallet.toLowerCase() : '';
-    let isPrimaryOwner = false;
-    if (lowerWallet && lowerWallet !== '0x0000000000000000000000000000000000000000') {
-      const owners = await db
-        .select({ uid: users.uid })
-        .from(users)
-        .where(sql`lower(${users.walletAddress}) = ${lowerWallet}`)
-        .orderBy(users.createdAt);
-      const primaryReal = owners.find((o) => !o.uid.startsWith('wallet-'));
-      isPrimaryOwner = !primaryReal || primaryReal.uid === uid;
-    }
+    const lowerWallet =
+      effectiveWallet && effectiveWallet.toLowerCase() !== '0x0000000000000000000000000000000000000000'
+        ? effectiveWallet.toLowerCase()
+        : '';
 
-    const placeholderOwner =
-      isPrimaryOwner && lowerWallet ? `wallet-${lowerWallet}` : '';
+    const placeholderOwner = lowerWallet ? `wallet-${lowerWallet}` : '';
 
-    const refOwnerFilter = placeholderOwner
-      ? or(eq(mlmReferrals.ownerId, uid), eq(mlmReferrals.ownerId, placeholderOwner))
+    const refOwnerFilter = lowerWallet
+      ? or(
+          eq(mlmReferrals.ownerId, uid),
+          eq(mlmReferrals.ownerId, placeholderOwner),
+          sql`lower(${mlmReferrals.referrerWallet}) = ${lowerWallet}`
+        )
       : eq(mlmReferrals.ownerId, uid);
 
+    const planOwnerFilter = lowerWallet
+      ? or(eq(sellPlans.ownerId, uid), sql`lower(${sellPlans.walletAddress}) = ${lowerWallet}`)
+      : eq(sellPlans.ownerId, uid);
+
     const [planRows, allRefs, monthlyRefs, claimRows, turnoverRows] = await Promise.all([
-      db.select().from(sellPlans).where(eq(sellPlans.ownerId, uid)).limit(1),
+      db.select().from(sellPlans).where(planOwnerFilter),
       db.select().from(mlmReferrals).where(refOwnerFilter),
       db
         .select()
@@ -313,7 +313,11 @@ export async function getUserRewardsStatusFromSql(
       db
         .select()
         .from(rewardClaims)
-        .where(eq(rewardClaims.ownerId, uid))
+        .where(
+          lowerWallet
+            ? or(eq(rewardClaims.ownerId, uid), sql`lower(${rewardClaims.walletAddress}) = ${lowerWallet}`)
+            : eq(rewardClaims.ownerId, uid)
+        )
         .orderBy(desc(rewardClaims.createdAt)),
       db
         .select({
@@ -323,7 +327,7 @@ export async function getUserRewardsStatusFromSql(
     ]);
 
     let invitedUsersCount = 0;
-    if (isPrimaryOwner && lowerWallet) {
+    if (lowerWallet) {
       const invited = await db
         .select({ count: sql<number>`count(*)` })
         .from(users)
@@ -370,6 +374,8 @@ export async function getUserRewardsStatusFromSql(
       };
     });
 
+    const maxHeldUBTC = planRows.reduce((best, p) => Math.max(best, Number(p.tokensHeld) || 0), 0);
+
     return {
       directsCount,
       teamVolumeUSD,
@@ -377,7 +383,7 @@ export async function getUserRewardsStatusFromSql(
       legAVolumeUSD,
       legBVolumeUSD,
       otherLegsVolumeUSD,
-      tokensHeld: Number(planRows[0]?.tokensHeld || 0),
+      tokensHeld: maxHeldUBTC,
       totalPresaleTurnoverUSD: Number(Number(turnoverRows[0]?.totalTurnover || 0).toFixed(2)),
       claimLogs,
     };
