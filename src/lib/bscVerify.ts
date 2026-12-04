@@ -500,30 +500,53 @@ export async function fetchRecentPurchasesFromBsc(params: {
     return { latestBlock: 0, purchases: [] };
   }
 
-  const urls = [
-    ...(process.env.BSC_RPC_URL ? [process.env.BSC_RPC_URL.trim()] : []),
-    params.chainId === 97 ? 'https://bsc-testnet-rpc.publicnode.com' : 'https://bsc-rpc.publicnode.com',
-    params.chainId === 97 ? 'https://data-seed-prebsc-1-s1.binance.org:8545/' : 'https://bsc-dataseed.binance.org/',
-  ];
+  const urls = Array.from(
+    new Set([
+      params.chainId === 97 ? 'https://bsc-testnet-rpc.publicnode.com' : 'https://bsc-rpc.publicnode.com',
+      ...(process.env.BSC_RPC_URL ? [process.env.BSC_RPC_URL.trim()] : []),
+      params.chainId === 97 ? 'https://data-seed-prebsc-1-s1.binance.org:8545/' : 'https://1rpc.io/bnb',
+      params.chainId === 97 ? '' : 'https://bsc.meowrpc.com',
+    ].filter(Boolean))
+  );
 
   let rpcUrl = '';
   let latestBlock = 0;
   for (const url of urls) {
-    if (!url) continue;
     try {
       const provider = new JsonRpcProvider(url, params.chainId === 97 ? 97 : 56, { staticNetwork: true, batchMaxCount: 1 });
-      latestBlock = await provider.getBlockNumber();
-      if (latestBlock > 0) {
-        rpcUrl = url;
-        break;
+      const head = await provider.getBlockNumber();
+      if (head <= 0) continue;
+      // Probe eth_getLogs on a 1,000-block window so nodes that reject eth_getLogs are skipped immediately
+      const probeFrom = Math.max(0, head - 1_000);
+      const probeResp = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'eth_getLogs',
+          params: [
+            {
+              address: routerAddr,
+              fromBlock: '0x' + probeFrom.toString(16),
+              toBlock: '0x' + head.toString(16),
+            },
+          ],
+        }),
+      }).then((r) => r.json());
+      if (probeResp?.error || !Array.isArray(probeResp?.result)) {
+        continue;
       }
+      latestBlock = head;
+      rpcUrl = url;
+      break;
     } catch {
       // try next rpc
     }
   }
 
   if (!rpcUrl || latestBlock <= 0) {
-    return { latestBlock: 0, purchases: [] };
+    throw new Error('No BSC RPC node supporting eth_getLogs is currently reachable.');
   }
 
   const provider = new JsonRpcProvider(rpcUrl, params.chainId === 97 ? 97 : 56, { staticNetwork: true, batchMaxCount: 1 });
@@ -546,7 +569,7 @@ export async function fetchRecentPurchasesFromBsc(params: {
   const startBlock =
     params.fromBlock && params.fromBlock > 0
       ? Math.min(params.fromBlock, latestBlock)
-      : Math.max(0, latestBlock - (params.lookbackBlocks ?? 180_000));
+      : Math.max(0, latestBlock - (params.lookbackBlocks ?? 200_000));
 
   const chunks: Array<[number, number]> = [];
   const chunkSize = 9_500;
@@ -558,8 +581,8 @@ export async function fetchRecentPurchasesFromBsc(params: {
 
   const rawLogs: Array<{ topics: string[]; data: string; transactionHash: string; blockNumber: string }> = [];
   for (let i = 0; i < chunks.length; i += 6) {
-    const batch = chunks.slice(i, i + 6).map(([from, to]) =>
-      fetch(rpcUrl, {
+    const batch = chunks.slice(i, i + 6).map(async ([from, to]) => {
+      const resp = await fetch(rpcUrl, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -574,11 +597,15 @@ export async function fetchRecentPurchasesFromBsc(params: {
             },
           ],
         }),
-      })
-        .then((r) => r.json())
-        .then((r) => (Array.isArray(r?.result) ? r.result : []))
-        .catch(() => [])
-    );
+      }).then((r) => r.json());
+      if (resp?.error) {
+        throw new Error(resp.error.message || 'eth_getLogs RPC error');
+      }
+      if (!Array.isArray(resp?.result)) {
+        throw new Error('eth_getLogs returned unexpected payload');
+      }
+      return resp.result as Array<{ topics: string[]; data: string; transactionHash: string; blockNumber: string }>;
+    });
     const settled = await Promise.all(batch);
     for (const arr of settled) rawLogs.push(...arr);
   }

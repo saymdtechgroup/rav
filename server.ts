@@ -92,9 +92,27 @@ app.get('/api/config', async (_req: Request, res: Response) => {
   }
 });
 
+async function triggerBscBackfillSafe(force = false): Promise<{ syncedPurchases: number; syncedReferrals: number }> {
+  try {
+    const cfg = await getPresaleConfigFromSql();
+    if (!isValidAddress(cfg.presaleContract)) {
+      return { syncedPurchases: 0, syncedReferrals: 0 };
+    }
+    return await syncRecentBscReferralsToSql({
+      chainId: cfg.chainId,
+      presaleContract: cfg.presaleContract,
+      force,
+    });
+  } catch (err) {
+    console.warn('BSC backfill skipped:', err instanceof Error ? err.message : err);
+    return { syncedPurchases: 0, syncedReferrals: 0 };
+  }
+}
+
 // Public aggregated presale stats, phase progress, masked FIFO queue, and recent buys
 app.get('/api/public/stats', async (req: Request, res: Response) => {
   try {
+    await triggerBscBackfillSafe();
     const walletParam = typeof req.query?.wallet === 'string' ? req.query.wallet : '';
     const safeWallet = /^0x[a-fA-F0-9]{40}$/.test(walletParam.trim()) ? walletParam.trim() : '';
     const stats = await getPublicPresaleStatsFromSql(safeWallet);
@@ -691,6 +709,7 @@ app.get('/api/admin/voucher-status', requireAuth, requireAdmin, async (_req: Aut
 // Admin-only Master Ledger & Migration Dashboard
 app.get('/api/admin/dashboard', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
   try {
+    await triggerBscBackfillSafe();
     const payload = await getAdminDashboardFromSql();
     res.json(payload);
   } catch (error) {
@@ -832,23 +851,10 @@ async function startServer() {
   app.listen(port, '0.0.0.0', () => {
     console.log(`Server listening on http://0.0.0.0:${port}`);
     void (async () => {
-      try {
-        const cfg = await getPresaleConfigFromSql();
-        if (isValidAddress(cfg.presaleContract)) {
-          const synced = await syncRecentBscReferralsToSql({
-            chainId: cfg.chainId,
-            presaleContract: cfg.presaleContract,
-            force: true,
-          });
-          if (synced.syncedPurchases > 0 || synced.syncedReferrals > 0) {
-            console.log(
-              `BSC referral startup backfill synced ${synced.syncedPurchases} buy(s) / ${synced.syncedReferrals} MLM row(s).`
-            );
-          }
-        }
-      } catch (err) {
-        console.warn('Initial BSC referral backfill skipped:', err instanceof Error ? err.message : err);
-      }
+      const synced = await triggerBscBackfillSafe(true);
+      console.log(
+        `BSC startup backfill completed: ${synced.syncedPurchases} buy(s), ${synced.syncedReferrals} MLM row(s).`
+      );
     })();
   });
 }
