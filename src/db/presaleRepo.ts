@@ -9,7 +9,7 @@ import {
   transactions,
   users,
 } from './schema.ts';
-import { getOrCreateUser, type UpsertUserInput } from './users.ts';
+import { getOrCreateUser, resolveEffectiveOwnerUid, type UpsertUserInput } from './users.ts';
 import { getRewardConfigFromSql } from './rewardsRepo.ts';
 import { DEFAULT_MLM_CONFIG } from '../data/rewardDefaults.ts';
 import { fetchRecentPurchasesFromBsc } from '../lib/bscVerify.ts';
@@ -99,14 +99,13 @@ export function validateSellPlanLockRules(plan: SellPlan): void {
   if (tokensHeld <= 0) {
     throw new Error('Buy uBTC tokens before locking a Sell Plan.');
   }
-  const boughtPhase = Math.max(0, Math.min(3, Math.floor(Number(plan.boughtPhase) || 0)));
   const maxLive = Math.floor(tokensHeld * 0.10);
   const minDex = getMinDexListingRequired(tokensHeld);
 
   const nLive = nonNegNum(plan.sellLive);
-  const nP2 = boughtPhase < 1 ? nonNegNum(plan.sellPhase2) : 0;
-  const nP3 = boughtPhase < 2 ? nonNegNum(plan.sellPhase3) : 0;
-  const nP4 = boughtPhase < 3 ? nonNegNum(plan.sellPhase4) : 0;
+  const nP2 = nonNegNum(plan.sellPhase2);
+  const nP3 = nonNegNum(plan.sellPhase3);
+  const nP4 = nonNegNum(plan.sellPhase4);
   const nList = nonNegNum(plan.sellListing);
 
   if (nLive > maxLive) {
@@ -164,23 +163,29 @@ export async function ensureInvestorProfileAndPlanInSql(
   initialPlan: SellPlan
 ): Promise<SellPlan> {
   try {
-    await getOrCreateUser(userInput);
+    const ownerRow = await getOrCreateUser(userInput);
+    const effectiveUid = ownerRow.uid;
+    const cleanWallet = clampStr(userInput.walletAddress || ownerRow.walletAddress, 64).toLowerCase();
 
     const existingRows = await db
       .select()
       .from(sellPlans)
-      .where(eq(sellPlans.ownerId, userInput.uid))
+      .where(
+        isNonZeroWallet(cleanWallet)
+          ? or(eq(sellPlans.ownerId, effectiveUid), sql`lower(${sellPlans.walletAddress}) = ${cleanWallet}`)
+          : eq(sellPlans.ownerId, effectiveUid)
+      )
       .limit(1);
 
     if (existingRows.length > 0) {
       return mapRowToSellPlan(existingRows[0]);
     }
 
-    const clean = sanitizeSellPlan(initialPlan, userInput.walletAddress || '');
+    const clean = sanitizeSellPlan(initialPlan, userInput.walletAddress || ownerRow.walletAddress || '');
     const inserted = await db
       .insert(sellPlans)
       .values({
-        ownerId: userInput.uid,
+        ownerId: effectiveUid,
         ...clean,
       })
       .onConflictDoNothing({ target: sellPlans.ownerId })
@@ -193,7 +198,7 @@ export async function ensureInvestorProfileAndPlanInSql(
     const fallbackRows = await db
       .select()
       .from(sellPlans)
-      .where(eq(sellPlans.ownerId, userInput.uid))
+      .where(eq(sellPlans.ownerId, effectiveUid))
       .limit(1);
 
     return fallbackRows[0] ? mapRowToSellPlan(fallbackRows[0]) : initialPlan;
@@ -210,20 +215,27 @@ export async function saveSellPlanInSql(
   options?: { forceReconcileFromChain?: boolean }
 ): Promise<SellPlan> {
   try {
-    await getOrCreateUser({ ...userInput, walletAddress: walletAddress || userInput.walletAddress });
+    const effectiveWallet = clampStr(walletAddress || userInput.walletAddress, 64);
+    const ownerRow = await getOrCreateUser({ ...userInput, walletAddress: effectiveWallet });
+    const effectiveUid = ownerRow.uid;
+    const cleanWalletLower = effectiveWallet.toLowerCase();
 
-    const payload = sanitizeSellPlan(incomingPlan, walletAddress || userInput.walletAddress || '');
+    const payload = sanitizeSellPlan(incomingPlan, effectiveWallet || ownerRow.walletAddress || '');
     const existingRows = await db
       .select()
       .from(sellPlans)
-      .where(eq(sellPlans.ownerId, userInput.uid))
+      .where(
+        isNonZeroWallet(cleanWalletLower)
+          ? or(eq(sellPlans.ownerId, effectiveUid), sql`lower(${sellPlans.walletAddress}) = ${cleanWalletLower}`)
+          : eq(sellPlans.ownerId, effectiveUid)
+      )
       .limit(1);
 
     if (existingRows.length === 0) {
       const inserted = await db
         .insert(sellPlans)
         .values({
-          ownerId: userInput.uid,
+          ownerId: effectiveUid,
           ...payload,
         })
         .returning();
@@ -236,15 +248,17 @@ export async function saveSellPlanInSql(
         payload.planLockedAt = existing.planLockedAt || new Date().toISOString();
       }
     } else if (existing.planLocked) {
-      // Enforce irreversible lock and monotonic phase queue guarantees when already locked
+      // Enforce irreversible lock and monotonic non-decreasing escrow batches
+      // (earlier locked batches remain preserved; new unallocated tokens can only add to escrow)
       payload.planLocked = true;
-      payload.planLockedAt = existing.planLockedAt || payload.planLockedAt || new Date().toISOString();
+      payload.planLockedAt = payload.planLockedAt || existing.planLockedAt || new Date().toISOString();
       payload.boughtPhase = existing.boughtPhase;
-      payload.sellLive = Math.min(existing.sellLive, payload.sellLive);
-      payload.sellPhase2 = Math.min(existing.sellPhase2, payload.sellPhase2);
-      payload.sellPhase3 = Math.min(existing.sellPhase3, payload.sellPhase3);
-      payload.sellPhase4 = Math.min(existing.sellPhase4, payload.sellPhase4);
-      payload.sellListing = Math.min(existing.sellListing, payload.sellListing);
+      payload.sellLive = Math.max(existing.sellLive, payload.sellLive);
+      payload.sellPhase2 = Math.max(existing.sellPhase2, payload.sellPhase2);
+      payload.sellPhase3 = Math.max(existing.sellPhase3, payload.sellPhase3);
+      payload.sellPhase4 = Math.max(existing.sellPhase4, payload.sellPhase4);
+      const minDex = getMinDexListingRequired(payload.tokensHeld);
+      payload.sellListing = Math.max(minDex, Math.min(payload.sellListing, Math.max(0, payload.tokensHeld - (payload.sellLive + payload.sellPhase2 + payload.sellPhase3 + payload.sellPhase4))));
     } else if (payload.planLocked && !payload.planLockedAt) {
       payload.planLockedAt = new Date().toISOString();
     }
@@ -259,7 +273,7 @@ export async function saveSellPlanInSql(
         ...payload,
         updatedAt: new Date(),
       })
-      .where(eq(sellPlans.ownerId, userInput.uid))
+      .where(eq(sellPlans.ownerId, existing.ownerId))
       .returning();
 
     return mapRowToSellPlan(updated[0]);
@@ -269,12 +283,27 @@ export async function saveSellPlanInSql(
   }
 }
 
-export async function getUserSellPlanFromSql(uid: string): Promise<SellPlan | null> {
+export async function getUserSellPlanFromSql(
+  uid: string,
+  walletAddress = ''
+): Promise<SellPlan | null> {
   try {
+    const cleanWallet = clampStr(walletAddress, 64);
+    if (isNonZeroWallet(cleanWallet)) {
+      const lowerWallet = cleanWallet.toLowerCase();
+      const walletRows = await db
+        .select()
+        .from(sellPlans)
+        .where(sql`lower(${sellPlans.walletAddress}) = ${lowerWallet}`)
+        .limit(1);
+      if (walletRows[0]) return mapRowToSellPlan(walletRows[0]);
+    }
+
+    const effectiveUid = await resolveEffectiveOwnerUid(uid, 'wallet', cleanWallet);
     const rows = await db
       .select()
       .from(sellPlans)
-      .where(eq(sellPlans.ownerId, uid))
+      .where(eq(sellPlans.ownerId, effectiveUid))
       .limit(1);
     return rows[0] ? mapRowToSellPlan(rows[0]) : null;
   } catch (error) {
@@ -304,7 +333,11 @@ export async function recordTransactionInSql(
   const txId = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
   try {
-    await getOrCreateUser({ ...userInput, walletAddress: tx.walletAddress || userInput.walletAddress });
+    const ownerRow = await getOrCreateUser({
+      ...userInput,
+      walletAddress: tx.walletAddress || userInput.walletAddress,
+    });
+    const effectiveUid = ownerRow.uid;
 
     const normalizedHash = clampStr(tx.txHash, 80);
     if (/^0x[a-fA-F0-9]{64}$/.test(normalizedHash)) {
@@ -313,7 +346,7 @@ export async function recordTransactionInSql(
         .from(transactions)
         .where(
           and(
-            eq(transactions.ownerId, userInput.uid),
+            eq(transactions.ownerId, effectiveUid),
             eq(transactions.type, safeType),
             sql`lower(${transactions.txHash}) = ${normalizedHash.toLowerCase()}`
           )
@@ -328,7 +361,7 @@ export async function recordTransactionInSql(
       .insert(transactions)
       .values({
         txId,
-        ownerId: userInput.uid,
+        ownerId: effectiveUid,
         walletAddress: clampStr(tx.walletAddress, 64) || '0x0000',
         txHash: normalizedHash || txId,
         type: safeType,
@@ -379,13 +412,16 @@ export async function recordDirectSaleInSql(
     ? `sale-${cleanHash.toLowerCase()}`
     : `sale-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   try {
-    await getOrCreateUser(userInput);
+    const ownerRow = await getOrCreateUser({
+      ...userInput,
+      walletAddress: record.sellerWallet || userInput.walletAddress,
+    });
 
     const inserted = await db
       .insert(directSales)
       .values({
         saleId,
-        ownerId: userInput.uid,
+        ownerId: ownerRow.uid,
         txHash: cleanHash || saleId,
         buyerWallet: clampStr(record.buyerWallet, 64),
         sellerWallet: clampStr(record.sellerWallet, 64),
@@ -682,26 +718,30 @@ export async function getUserMLMReferralsFromSql(
   claimHistory: MLMClaimRecord[];
 }> {
   try {
-    const uRows = await db
-      .select({ walletAddress: users.walletAddress })
-      .from(users)
-      .where(eq(users.uid, uid))
-      .limit(1);
-    const dbWallet = uRows[0]?.walletAddress && isNonZeroWallet(uRows[0].walletAddress)
-      ? uRows[0].walletAddress.trim()
-      : '';
     const hintWallet = isNonZeroWallet(walletAddress) ? walletAddress.trim() : '';
-    const resolvedWallet = dbWallet || hintWallet;
-    const cleanWallet = resolvedWallet ? resolvedWallet.toLowerCase() : '';
-    const placeholderOwner = cleanWallet ? `wallet-${cleanWallet}` : '';
+    let resolvedWallet = hintWallet;
+    if (!resolvedWallet) {
+      const uRows = await db
+        .select({ walletAddress: users.walletAddress })
+        .from(users)
+        .where(eq(users.uid, uid))
+        .limit(1);
+      if (uRows[0]?.walletAddress && isNonZeroWallet(uRows[0].walletAddress)) {
+        resolvedWallet = uRows[0].walletAddress.trim();
+      }
+    }
 
-    const ownerFilter = cleanWallet
-      ? or(
-          eq(mlmReferrals.ownerId, uid),
-          eq(mlmReferrals.ownerId, placeholderOwner),
-          sql`lower(${mlmReferrals.referrerWallet}) = ${cleanWallet}`
-        )
-      : eq(mlmReferrals.ownerId, uid);
+    if (!resolvedWallet) {
+      return { members: [], unclaimedBonusUSD: 0, claimHistory: [] };
+    }
+
+    const cleanWallet = resolvedWallet.toLowerCase();
+    // Strict wallet-scoped isolation: never bleed across browser sessions sharing an anonymous UID
+    // and never credit self-purchases as referral commission.
+    const ownerFilter = and(
+      sql`lower(${mlmReferrals.referrerWallet}) = ${cleanWallet}`,
+      sql`lower(${mlmReferrals.buyerWallet}) != ${cleanWallet}`
+    );
 
     const [rows, withdrawTxRows] = await Promise.all([
       db
@@ -714,12 +754,7 @@ export async function getUserMLMReferralsFromSql(
         .from(transactions)
         .where(
           and(
-            cleanWallet
-              ? or(
-                  eq(transactions.ownerId, uid),
-                  sql`lower(${transactions.walletAddress}) = ${cleanWallet}`
-                )
-              : eq(transactions.ownerId, uid),
+            sql`lower(${transactions.walletAddress}) = ${cleanWallet}`,
             eq(transactions.type, 'withdraw')
           )
         )
@@ -774,18 +809,25 @@ export async function getUserDirectSalesFromSql(
   walletAddress = ''
 ): Promise<DirectBuyerSaleRecord[]> {
   try {
-    const cleanWallet = clampStr(walletAddress, 64).toLowerCase();
+    const hintWallet = isNonZeroWallet(walletAddress) ? walletAddress.trim() : '';
+    let resolvedWallet = hintWallet;
+    if (!resolvedWallet) {
+      const uRows = await db
+        .select({ walletAddress: users.walletAddress })
+        .from(users)
+        .where(eq(users.uid, uid))
+        .limit(1);
+      if (uRows[0]?.walletAddress && isNonZeroWallet(uRows[0].walletAddress)) {
+        resolvedWallet = uRows[0].walletAddress.trim();
+      }
+    }
+    if (!resolvedWallet) return [];
+
+    const cleanWallet = resolvedWallet.toLowerCase();
     const rows = await db
       .select()
       .from(directSales)
-      .where(
-        cleanWallet
-          ? or(
-              eq(directSales.ownerId, uid),
-              sql`lower(${directSales.sellerWallet}) = ${cleanWallet}`
-            )
-          : eq(directSales.ownerId, uid)
-      )
+      .where(sql`lower(${directSales.sellerWallet}) = ${cleanWallet}`)
       .orderBy(desc(directSales.createdAt))
       .limit(50);
 
@@ -963,26 +1005,30 @@ export async function claimAllMLMReferralsInSql(
   walletAddress = ''
 ): Promise<{ claimedCount: number; claimedUSD: number }> {
   try {
-    const uRows = await db
-      .select({ walletAddress: users.walletAddress })
-      .from(users)
-      .where(eq(users.uid, uid))
-      .limit(1);
-    const dbWallet = uRows[0]?.walletAddress && isNonZeroWallet(uRows[0].walletAddress)
-      ? uRows[0].walletAddress.trim()
-      : '';
-    const resolvedWallet = dbWallet || (isNonZeroWallet(walletAddress) ? walletAddress.trim() : '');
-    const cleanWallet = resolvedWallet ? resolvedWallet.toLowerCase() : '';
-    const placeholderOwner = cleanWallet ? `wallet-${cleanWallet}` : '';
+    const hintWallet = isNonZeroWallet(walletAddress) ? walletAddress.trim() : '';
+    let resolvedWallet = hintWallet;
+    if (!resolvedWallet) {
+      const uRows = await db
+        .select({ walletAddress: users.walletAddress })
+        .from(users)
+        .where(eq(users.uid, uid))
+        .limit(1);
+      if (uRows[0]?.walletAddress && isNonZeroWallet(uRows[0].walletAddress)) {
+        resolvedWallet = uRows[0].walletAddress.trim();
+      }
+    }
+
+    if (!resolvedWallet) {
+      return { claimedCount: 0, claimedUSD: 0 };
+    }
+
+    const cleanWallet = resolvedWallet.toLowerCase();
 
     return await db.transaction(async (tx) => {
-      const ownerCond = cleanWallet
-        ? or(
-            eq(mlmReferrals.ownerId, uid),
-            eq(mlmReferrals.ownerId, placeholderOwner),
-            sql`lower(${mlmReferrals.referrerWallet}) = ${cleanWallet}`
-          )
-        : eq(mlmReferrals.ownerId, uid);
+      const ownerCond = and(
+        sql`lower(${mlmReferrals.referrerWallet}) = ${cleanWallet}`,
+        sql`lower(${mlmReferrals.buyerWallet}) != ${cleanWallet}`
+      );
 
       const unclaimedRows = await tx
         .select()

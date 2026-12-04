@@ -597,6 +597,11 @@ export default function App() {
         setUbtcOnChainBalance(0);
         setRouterState(null);
         setSellPlan(EMPTY_SELL_PLAN);
+        setMlmLiveMembers([]);
+        setMlmBonusClaimableUSD(0);
+        setMlmClaimHistory([]);
+        setDirectSales([]);
+        setRewardsStatus(null);
         try {
           localStorage.removeItem('ubtc-wallet-addr-v1');
           localStorage.removeItem(STORAGE_KEY_PLAN);
@@ -609,6 +614,11 @@ export default function App() {
         onChainSnapshotRef.current = { walletAddress: first, rState: null, ubtcBalance: 0 };
         lastReconciledDbKeyRef.current = '';
         setSellPlan(EMPTY_SELL_PLAN);
+        setMlmLiveMembers([]);
+        setMlmBonusClaimableUSD(0);
+        setMlmClaimHistory([]);
+        setDirectSales([]);
+        setRewardsStatus(null);
         try {
           localStorage.removeItem(STORAGE_KEY_PLAN);
         } catch {
@@ -759,17 +769,10 @@ export default function App() {
     }
   };
 
-  // Firebase Auth listener + SellPlan sync (uses latest refs so wallet/ref are never stale)
+  // Firebase Auth listener (uses latest refs so wallet/ref are never stale)
   useEffect(() => {
-    let unsubPlan: (() => void) | null = null;
-
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
-
-      if (unsubPlan) {
-        unsubPlan();
-        unsubPlan = null;
-      }
 
       if (user) {
         const activePlan = sellPlanRef.current || sellPlan;
@@ -784,46 +787,16 @@ export default function App() {
           directSellerWallet: latestSeller,
           sellPlan: activePlan,
         });
-
-        unsubPlan = subscribeToUserSellPlan(user, (cloudPlan) => {
-          const snap = onChainSnapshotRef.current;
-          const safePlan =
-            snap.rState?.loaded && snap.walletAddress
-              ? reconcileSellPlanWithOnChain(cloudPlan, snap.rState, snap.ubtcBalance)
-              : cloudPlan;
-          setSellPlan(safePlan);
-          try {
-            localStorage.setItem(STORAGE_KEY_PLAN, JSON.stringify(safePlan));
-          } catch {
-            // ignore
-          }
-          if (snap.rState?.loaded && snap.walletAddress) {
-            const staleCloud =
-              Math.abs((cloudPlan.tokensHeld || 0) - (safePlan.tokensHeld || 0)) > 0.0001 ||
-              Math.abs((cloudPlan.buyPrice || 0) - (safePlan.buyPrice || 0)) > 0.0001 ||
-              Boolean(cloudPlan.planLocked) !== Boolean(safePlan.planLocked);
-            const reconcileKey = `${snap.walletAddress.toLowerCase()}|${safePlan.tokensHeld}|${safePlan.buyPrice}|${safePlan.planLocked ? 1 : 0}|${safePlan.sellLive}|${safePlan.sellPhase2}|${safePlan.sellPhase3}|${safePlan.sellPhase4}|${safePlan.sellListing}`;
-            if (staleCloud && lastReconciledDbKeyRef.current !== reconcileKey) {
-              lastReconciledDbKeyRef.current = reconcileKey;
-              void saveSellPlanToDatabase(user, safePlan, snap.walletAddress, {
-                reconcileOnChain: true,
-              }).catch(() => {
-                lastReconciledDbKeyRef.current = '';
-              });
-            }
-          }
-        });
       }
     });
 
     return () => {
       unsubAuth();
-      if (unsubPlan) unsubPlan();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Re-subscribe MLM referrals, Direct Sales, and Rewards whenever Firebase user OR connected wallet changes
+  // Re-subscribe SellPlan, MLM referrals, Direct Sales, and Rewards whenever Firebase user OR connected wallet changes
   useEffect(() => {
     if (!firebaseUser) {
       setMlmLiveMembers([]);
@@ -835,6 +808,44 @@ export default function App() {
     }
 
     const activeAddr = walletConnected && /^0x[a-fA-F0-9]{40}$/.test(walletAddress) ? walletAddress : '';
+
+    const unsubPlan = subscribeToUserSellPlan(
+      firebaseUser,
+      (cloudPlan) => {
+        const snap = onChainSnapshotRef.current;
+        const snapMatchesActive =
+          snap.rState?.loaded &&
+          snap.walletAddress &&
+          activeAddr &&
+          snap.walletAddress.toLowerCase() === activeAddr.toLowerCase();
+        const safePlan = snapMatchesActive
+          ? reconcileSellPlanWithOnChain(cloudPlan, snap.rState!, snap.ubtcBalance)
+          : cloudPlan;
+        setSellPlan(safePlan);
+        try {
+          localStorage.setItem(STORAGE_KEY_PLAN, JSON.stringify(safePlan));
+        } catch {
+          // ignore
+        }
+        if (snapMatchesActive) {
+          const staleCloud =
+            Math.abs((cloudPlan.tokensHeld || 0) - (safePlan.tokensHeld || 0)) > 0.0001 ||
+            Math.abs((cloudPlan.buyPrice || 0) - (safePlan.buyPrice || 0)) > 0.0001 ||
+            Boolean(cloudPlan.planLocked) !== Boolean(safePlan.planLocked);
+          const reconcileKey = `${snap.walletAddress.toLowerCase()}|${safePlan.tokensHeld}|${safePlan.buyPrice}|${safePlan.planLocked ? 1 : 0}|${safePlan.sellLive}|${safePlan.sellPhase2}|${safePlan.sellPhase3}|${safePlan.sellPhase4}|${safePlan.sellListing}`;
+          if (staleCloud && lastReconciledDbKeyRef.current !== reconcileKey) {
+            lastReconciledDbKeyRef.current = reconcileKey;
+            void saveSellPlanToDatabase(firebaseUser, safePlan, snap.walletAddress, {
+              reconcileOnChain: true,
+            }).catch(() => {
+              lastReconciledDbKeyRef.current = '';
+            });
+          }
+        }
+      },
+      activeAddr
+    );
+
     const unsubMlm = subscribeToMLMReferrals(
       firebaseUser,
       (members, unclaimedBonusUSD, claimHist) => {
@@ -858,6 +869,7 @@ export default function App() {
     );
 
     return () => {
+      unsubPlan();
       unsubMlm();
       unsubDirect();
       unsubRewards();
@@ -947,6 +959,11 @@ export default function App() {
       onChainSnapshotRef.current = { walletAddress: address, rState: null, ubtcBalance: 0 };
       lastReconciledDbKeyRef.current = '';
       setSellPlan(EMPTY_SELL_PLAN);
+      setMlmLiveMembers([]);
+      setMlmBonusClaimableUSD(0);
+      setMlmClaimHistory([]);
+      setDirectSales([]);
+      setRewardsStatus(null);
       try {
         localStorage.removeItem(STORAGE_KEY_PLAN);
       } catch {
@@ -993,6 +1010,11 @@ export default function App() {
     setUbtcOnChainBalance(0);
     setRouterState(null);
     setSellPlan(EMPTY_SELL_PLAN);
+    setMlmLiveMembers([]);
+    setMlmBonusClaimableUSD(0);
+    setMlmClaimHistory([]);
+    setDirectSales([]);
+    setRewardsStatus(null);
     try {
       localStorage.removeItem('ubtc-wallet-addr-v1');
       localStorage.removeItem(STORAGE_KEY_PLAN);
@@ -1003,7 +1025,28 @@ export default function App() {
 
   const handleSavePlan = (updated: SellPlan, lockTxHash?: string) => {
     setSellPlan((prev) => {
-      if (prev.planLocked) return prev;
+      // Monotonic guard: previously locked phase escrow amounts can never decrease, only increase via new batches
+      if (
+        prev.planLocked &&
+        ((updated.sellLive ?? 0) < (prev.sellLive ?? 0) ||
+          (updated.sellPhase2 ?? 0) < (prev.sellPhase2 ?? 0) ||
+          (updated.sellPhase3 ?? 0) < (prev.sellPhase3 ?? 0) ||
+          (updated.sellPhase4 ?? 0) < (prev.sellPhase4 ?? 0))
+      ) {
+        return prev;
+      }
+
+      const deltaEscrowTokens = prev.planLocked
+        ? Math.max(0, (updated.sellLive || 0) - (prev.sellLive || 0)) +
+          Math.max(0, (updated.sellPhase2 || 0) - (prev.sellPhase2 || 0)) +
+          Math.max(0, (updated.sellPhase3 || 0) - (prev.sellPhase3 || 0)) +
+          Math.max(0, (updated.sellPhase4 || 0) - (prev.sellPhase4 || 0))
+        : (updated.sellLive || 0) +
+          (updated.sellPhase2 || 0) +
+          (updated.sellPhase3 || 0) +
+          (updated.sellPhase4 || 0) +
+          (updated.sellListing || 0);
+
       const lockedPlan: SellPlan = {
         ...updated,
         planLocked: updated.planLocked ?? true,
@@ -1026,15 +1069,10 @@ export default function App() {
                 type: 'plan_lock',
                 currency: 'uBTC',
                 amountUSD: 0,
-                tokensUBTC:
-                  (lockedPlan.sellLive || 0) +
-                  (lockedPlan.sellPhase2 || 0) +
-                  (lockedPlan.sellPhase3 || 0) +
-                  (lockedPlan.sellPhase4 || 0) +
-                  (lockedPlan.sellListing || 0),
+                tokensUBTC: deltaEscrowTokens,
                 phaseId: Math.min(4, curPhase),
                 phaseName: PHASES[curPhase]?.name || 'Listing',
-                note: `P1:${lockedPlan.sellLive} P2:${lockedPlan.sellPhase2} P3:${lockedPlan.sellPhase3} P4:${lockedPlan.sellPhase4 || 0} List:${lockedPlan.sellListing}`,
+                note: `Cumulative P1:${lockedPlan.sellLive} P2:${lockedPlan.sellPhase2} P3:${lockedPlan.sellPhase3} P4:${lockedPlan.sellPhase4 || 0} List:${lockedPlan.sellListing}`,
               });
             }
           }
@@ -1132,7 +1170,18 @@ export default function App() {
           ? defP4
           : updatedP4AfterDirect,
         sellListing: prev.planLocked
-          ? prev.sellListing
+          ? Math.max(
+              0,
+              Number(
+                (
+                  newHeld -
+                  (updatedLiveAfterDirect +
+                    updatedP2AfterDirect +
+                    updatedP3AfterDirect +
+                    updatedP4AfterDirect)
+                ).toFixed(4)
+              )
+            )
           : curPhase >= 3
           ? Math.max(min10PctDex, newHeld - max10PctLive)
           : min10PctDex,
@@ -1162,18 +1211,6 @@ export default function App() {
     const buyerDisplayWallet = meta?.buyerAddress || walletAddress || 'Connected Investor';
     const resolvedRefWallet = meta?.referrerWallet || referredByWallet || '';
     const tokensForMlm = meta ? meta.companyTokensFulfilled : purchasedTokens;
-    const newMember: MLMDownlineMember = {
-      id: `live-${Date.now()}`,
-      wallet: buyerDisplayWallet,
-      level: 1,
-      joinDate: new Date().toISOString().replace('T', ' ').substring(0, 16),
-      totalInvestedUSD: Number(commissionBasis.toFixed(2)),
-      tokensBought: tokensForMlm,
-      commissionEarnedUSD: commissionUSD,
-      status: 'active',
-      referredBy: resolvedRefWallet || 'Direct',
-      avatarSeed: buyerDisplayWallet.slice(2, 3).toUpperCase() || 'U',
-    };
 
     void (async () => {
       try {
@@ -1247,11 +1284,6 @@ export default function App() {
             }
           });
           emitLedgerRefresh();
-        } else {
-          setMlmLiveMembers((prev) => [newMember, ...prev]);
-          if (commissionUSD > 0) {
-            setMlmBonusClaimableUSD((prev) => Number((prev + commissionUSD).toFixed(2)));
-          }
         }
       } catch (err) {
         console.error('Purchase background sync failed:', err);

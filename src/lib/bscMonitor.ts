@@ -885,6 +885,10 @@ export const ROUTER_FULL_ABI = [
   'function userTotalInvestedUSD18(address user) view returns (uint256)',
   'function lockedBonusUBTC(address user) view returns (uint256)',
   'function hasLockedSellPlan(address user) view returns (bool)',
+  'function supportsIncrementalLock() view returns (bool)',
+  'function userTotalEscrowedUBTC(address user) view returns (uint256)',
+  'function userInitialQueuedUBTC(address user, uint8 phase) view returns (uint256)',
+  'function getUserOrderSerials(address user, uint8 phase) view returns (uint256[])',
   'function claimableUSDT(address user) view returns (uint256)',
   'function userQueuedUBTC(address user, uint8 phase) view returns (uint256)',
   'function getUserQueueStatus(address user, uint8 phase) view returns (uint256 serialNumber, uint256 headSerialNumber, uint256 tokensAhead, uint256 remainingInOrder, uint256 initialInOrder)',
@@ -1241,26 +1245,75 @@ export async function executeLockSellPlanOnChain(params: {
     const ubtcContract = new Contract(ubtcAddr, ERC20_TX_ABI, signer);
     const routerContract = new Contract(routerAddr, ROUTER_FULL_ABI, signer);
 
-    // Compulsory >= 10% DEX Listing & <= 10% Live Cap guard verified directly against BSC Router state
-    const [onChainHeldRaw, curPhaseOnChainRaw] = await Promise.all([
+    // Compulsory >= 10% DEX Listing & <= 10% Cumulative Live Cap guard verified directly against BSC Router state
+    const [
+      onChainHeldRaw,
+      curPhaseOnChainRaw,
+      hasLockedRaw,
+      supportsIncrRaw,
+      totalEscrowedRaw,
+      q0,
+      q1,
+      q2,
+      q3,
+    ] = await Promise.all([
       routerContract.userHeldUBTC(address).catch(() => BigInt(0)),
       routerContract.currentPhase().catch(() => 0),
+      routerContract.hasLockedSellPlan(address).catch(() => false),
+      routerContract.supportsIncrementalLock().catch(() => false),
+      routerContract.userTotalEscrowedUBTC(address).catch(() => BigInt(0)),
+      routerContract.getUserQueueStatus(address, 0).catch(() => null),
+      routerContract.getUserQueueStatus(address, 1).catch(() => null),
+      routerContract.getUserQueueStatus(address, 2).catch(() => null),
+      routerContract.getUserQueueStatus(address, 3).catch(() => null),
     ]);
+
+    if (Boolean(hasLockedRaw) && !Boolean(supportsIncrRaw)) {
+      throw new Error(
+        `Active Presale Router (${routerAddr}) is v1 and allows only 1 Escrow Lock per wallet. Deploy the updated v2 uBTCPresaleRouter.sol from Admin Panel (.sol Contracts) and save its address in Admin Config to queue additional token batches on-chain!`
+      );
+    }
+
+    const prevP1 = formatBigIntUnits(BigInt(q0?.[4] || 0), 18, 4);
+    const prevP2 = formatBigIntUnits(BigInt(q1?.[4] || 0), 18, 4);
+    const prevP3 = formatBigIntUnits(BigInt(q2?.[4] || 0), 18, 4);
+    const prevP4 = formatBigIntUnits(BigInt(q3?.[4] || 0), 18, 4);
+    const prevTotalEscrow = Math.max(
+      formatBigIntUnits(BigInt(totalEscrowedRaw || 0), 18, 4),
+      prevP1 + prevP2 + prevP3 + prevP4
+    );
+
     const walletBalWhole = formatBigIntUnits(ubtcBalRaw, 18, 4);
-    const onChainHeldWhole = Math.max(formatBigIntUnits(BigInt(onChainHeldRaw || 0), 18, 4), walletBalWhole);
+    const onChainHeldWhole = Math.max(
+      formatBigIntUnits(BigInt(onChainHeldRaw || 0), 18, 4),
+      walletBalWhole + prevTotalEscrow
+    );
     const minDexHoldWhole =
       onChainHeldWhole >= 10 ? Math.max(1, Math.ceil(onChainHeldWhole * 0.10)) : onChainHeldWhole > 0 ? 1 : 0;
-    const maxEscrowAllowed = Math.max(0, onChainHeldWhole - minDexHoldWhole);
-    if (totalWhole > maxEscrowAllowed) {
+    const maxAdditionalEscrowAllowed = Math.max(0, onChainHeldWhole - prevTotalEscrow - minDexHoldWhole);
+    if (totalWhole > maxAdditionalEscrowAllowed) {
       throw new Error(
-        `Compulsory DEX Rule: Minimum 10% (${minDexHoldWhole.toLocaleString('en-US')} uBTC) must stay in your wallet for DEX Listing. Max escrow allowed: ${maxEscrowAllowed.toLocaleString('en-US')} uBTC.`
+        `Compulsory DEX Rule: Minimum 10% (${minDexHoldWhole.toLocaleString('en-US')} uBTC) must stay in your wallet for DEX Listing (${prevTotalEscrow.toLocaleString('en-US')} uBTC already escrowed). Max new escrow allowed: ${maxAdditionalEscrowAllowed.toLocaleString('en-US')} uBTC.`
       );
     }
     const curPhaseIdx = Number(curPhaseOnChainRaw || 0);
-    const liveAlloc = curPhaseIdx === 0 ? p1 : curPhaseIdx === 1 ? p2 : curPhaseIdx === 2 ? p3 : curPhaseIdx === 3 ? p4 : 0;
+    const prevCurPhaseInitial =
+      curPhaseIdx === 0
+        ? prevP1
+        : curPhaseIdx === 1
+        ? prevP2
+        : curPhaseIdx === 2
+        ? prevP3
+        : curPhaseIdx === 3
+        ? prevP4
+        : 0;
+    const liveDelta = curPhaseIdx === 0 ? p1 : curPhaseIdx === 1 ? p2 : curPhaseIdx === 2 ? p3 : curPhaseIdx === 3 ? p4 : 0;
     const maxLiveWhole = Math.floor(onChainHeldWhole * 0.10);
-    if (liveAlloc > maxLiveWhole) {
-      throw new Error(`Live Phase Sale cannot exceed 10% (${maxLiveWhole.toLocaleString('en-US')} uBTC).`);
+    if (prevCurPhaseInitial + liveDelta > maxLiveWhole) {
+      const remainingLiveRoom = Math.max(0, maxLiveWhole - prevCurPhaseInitial);
+      throw new Error(
+        `Live Phase Sale cannot exceed 10% total (${maxLiveWhole.toLocaleString('en-US')} uBTC max; ${prevCurPhaseInitial.toLocaleString('en-US')} uBTC already locked, ${remainingLiveRoom.toLocaleString('en-US')} uBTC remaining room).`
+      );
     }
 
     let approvalTxHash: string | undefined;

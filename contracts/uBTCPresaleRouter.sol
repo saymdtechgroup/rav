@@ -86,13 +86,16 @@ contract uBTCPresaleRouter is Ownable, ReentrancyGuard, EIP712 {
     mapping(uint8 => QueueOrder[]) public phaseQueue;
     mapping(uint8 => uint256) public phaseHeadIndex; // 0-based index of front-most active FIFO order
     mapping(uint8 => uint256) public phaseTotalQueuedRemaining;
-    mapping(address => mapping(uint8 => uint256)) public userOrderSerial; // 1-based Serial Number (0 = none)
+    mapping(address => mapping(uint8 => uint256)) public userOrderSerial; // 1-based Serial Number of latest batch (0 = none)
+    mapping(address => mapping(uint8 => uint256[])) public userOrderSerials; // All 1-based Serial Numbers for seller in phase
 
     mapping(address => uint256) public userHeldUBTC;
     mapping(address => uint256) public lockedBonusUBTC; // +3% Elite bonus until Listing
     mapping(address => address) public userReferrer;
     mapping(address => mapping(uint8 => uint256)) public userQueuedUBTC;
-    mapping(address => bool) public hasLockedSellPlan; // One-time irreversible lock
+    mapping(address => mapping(uint8 => uint256)) public userInitialQueuedUBTC;
+    mapping(address => uint256) public userTotalEscrowedUBTC;
+    mapping(address => bool) public hasLockedSellPlan; // True once at least one escrow batch is locked
     mapping(address => uint256) public claimableUSDT;
     mapping(address => uint256) public userTotalTokensSoldUBTC;
     mapping(address => uint256) public userTotalEarnedUSDT;
@@ -245,11 +248,14 @@ contract uBTCPresaleRouter is Ownable, ReentrancyGuard, EIP712 {
         uint256 price18,
         uint256 quota
     ) internal returns (uint256 sellerSold, uint256 sellerGrossUSDT) {
-        // Part A: Direct Seller Priority (if directSeller provided & has queued tokens in this phase)
+        // Part A: Direct Seller Priority (iterates seller's FIFO batches in chronological order if queued)
         if (directSeller != address(0) && directSeller != buyer && quota > 0) {
-            uint256 directSerial = userOrderSerial[directSeller][phase];
-            if (directSerial != 0) {
+            uint256[] storage directSerials = userOrderSerials[directSeller][phase];
+            for (uint256 sIdx = 0; sIdx < directSerials.length && quota > 0; sIdx++) {
+                uint256 directSerial = directSerials[sIdx];
+                if (directSerial == 0) continue;
                 QueueOrder storage directOrd = phaseQueue[phase][directSerial - 1];
+                if (directOrd.remainingAmount == 0) continue;
                 uint256 take = directOrd.remainingAmount < quota ? directOrd.remainingAmount : quota;
                 uint256 takeUSDT = _tokenValueUSDT(take, price18);
                 if (take > 0 && takeUSDT > 0) {
@@ -401,10 +407,15 @@ contract uBTCPresaleRouter is Ownable, ReentrancyGuard, EIP712 {
     }
 
     /**
-     * @notice One-time irreversible sell plan lock. Escrows allocated phase tokens in router contract
-     *         and leaves the remaining tokens in the buyer's Web3 / Trust Wallet.
-     *         Allocations into past closed phases are blocked; current live phase allocation is capped at 10%.
+     * @notice Incremental sell plan lock. Earlier locked FIFO batches remain untouched at their original serials;
+     *         newly purchased unallocated tokens lock into escrow as new batches at the current tail of phaseQueue.
+     *         Cumulative escrow cannot exceed 90% of userHeldUBTC (keeping >= 10% in wallet for DEX Listing),
+     *         and cumulative Live phase allocation cannot exceed 10% of userHeldUBTC.
      */
+    function supportsIncrementalLock() external pure returns (bool) {
+        return true;
+    }
+
     function lockAndQueueSellPlan(
         uint256 phase1Amount,
         uint256 phase2Amount,
@@ -412,29 +423,40 @@ contract uBTCPresaleRouter is Ownable, ReentrancyGuard, EIP712 {
         uint256 phase4Amount
     ) external nonReentrant {
         require(currentPhase < 4, "Presale closed");
-        require(!hasLockedSellPlan[msg.sender], "Sell plan already locked forever");
         uint256 totalQueue = phase1Amount + phase2Amount + phase3Amount + phase4Amount;
-        require(totalQueue > 0 && totalQueue <= userHeldUBTC[msg.sender], "Invalid queue total");
+        uint256 held = userHeldUBTC[msg.sender];
+        uint256 minDexHold = held >= 10 ether ? (held * 10) / 100 : 0;
+        require(
+            totalQueue > 0 && userTotalEscrowedUBTC[msg.sender] + totalQueue + minDexHold <= held,
+            "Invalid queue total"
+        );
 
-        uint256 maxLiveCap = (userHeldUBTC[msg.sender] * 10) / 100;
+        uint256 maxLiveCap = (held * 10) / 100;
         if (phase1Amount > 0) {
             require(currentPhase == 0, "Phase 1 closed");
-            require(phase1Amount <= maxLiveCap, "Exceeds 10% Live Sale Cap");
+            require(userInitialQueuedUBTC[msg.sender][0] + phase1Amount <= maxLiveCap, "Exceeds 10% Live Sale Cap");
         }
         if (phase2Amount > 0) {
             require(currentPhase <= 1, "Phase 2 closed");
-            if (currentPhase == 1) require(phase2Amount <= maxLiveCap, "Exceeds 10% Live Sale Cap");
+            if (currentPhase == 1) {
+                require(userInitialQueuedUBTC[msg.sender][1] + phase2Amount <= maxLiveCap, "Exceeds 10% Live Sale Cap");
+            }
         }
         if (phase3Amount > 0) {
             require(currentPhase <= 2, "Phase 3 closed");
-            if (currentPhase == 2) require(phase3Amount <= maxLiveCap, "Exceeds 10% Live Sale Cap");
+            if (currentPhase == 2) {
+                require(userInitialQueuedUBTC[msg.sender][2] + phase3Amount <= maxLiveCap, "Exceeds 10% Live Sale Cap");
+            }
         }
         if (phase4Amount > 0) {
             require(currentPhase <= 3, "Phase 4 closed");
-            if (currentPhase == 3) require(phase4Amount <= maxLiveCap, "Exceeds 10% Live Sale Cap");
+            if (currentPhase == 3) {
+                require(userInitialQueuedUBTC[msg.sender][3] + phase4Amount <= maxLiveCap, "Exceeds 10% Live Sale Cap");
+            }
         }
 
         hasLockedSellPlan[msg.sender] = true;
+        userTotalEscrowedUBTC[msg.sender] += totalQueue;
         ubtc.safeTransferFrom(msg.sender, address(this), totalQueue);
 
         if (phase1Amount > 0) _enqueuePhaseOrder(msg.sender, 0, phase1Amount);
@@ -445,7 +467,7 @@ contract uBTCPresaleRouter is Ownable, ReentrancyGuard, EIP712 {
 
     function _enqueuePhaseOrder(address seller, uint8 phase, uint256 amount) internal {
         require(phase < 4, "Invalid phase");
-        uint256 serial = phaseQueue[phase].length + 1; // 1-based Serial Number (#1, #2, ...)
+        uint256 serial = phaseQueue[phase].length + 1; // 1-based Serial Number (#1, #2, ...) at current tail
         phaseQueue[phase].push(
             QueueOrder({
                 serialNumber: serial,
@@ -456,7 +478,9 @@ contract uBTCPresaleRouter is Ownable, ReentrancyGuard, EIP712 {
             })
         );
         userOrderSerial[seller][phase] = serial;
-        userQueuedUBTC[seller][phase] = amount;
+        userOrderSerials[seller][phase].push(serial);
+        userQueuedUBTC[seller][phase] += amount;
+        userInitialQueuedUBTC[seller][phase] += amount;
         phaseTotalQueuedRemaining[phase] += amount;
 
         emit QueuedForSale(seller, phase, serial, amount);
@@ -522,6 +546,10 @@ contract uBTCPresaleRouter is Ownable, ReentrancyGuard, EIP712 {
         return phaseQueue[phase].length;
     }
 
+    function getUserOrderSerials(address user, uint8 phase) external view returns (uint256[] memory) {
+        return userOrderSerials[user][phase];
+    }
+
     function getUserQueueStatus(address user, uint8 phase)
         external
         view
@@ -533,20 +561,29 @@ contract uBTCPresaleRouter is Ownable, ReentrancyGuard, EIP712 {
             uint256 initialInOrder
         )
     {
-        serialNumber = userOrderSerial[user][phase];
+        uint256[] storage serials = userOrderSerials[user][phase];
         uint256 headIdx = phaseHeadIndex[phase];
         uint256 qLen = phaseQueue[phase].length;
         headSerialNumber = headIdx < qLen ? phaseQueue[phase][headIdx].serialNumber : qLen;
 
-        if (serialNumber == 0 || serialNumber > qLen) {
+        if (serials.length == 0) {
             return (0, headSerialNumber, 0, 0, 0);
         }
 
-        QueueOrder storage ord = phaseQueue[phase][serialNumber - 1];
-        remainingInOrder = ord.remainingAmount;
-        initialInOrder = ord.initialAmount;
+        uint256 activeSerial = 0;
+        for (uint256 i = 0; i < serials.length; i++) {
+            uint256 s = serials[i];
+            if (s == 0 || s > qLen) continue;
+            QueueOrder storage ord = phaseQueue[phase][s - 1];
+            remainingInOrder += ord.remainingAmount;
+            initialInOrder += ord.initialAmount;
+            if (activeSerial == 0 && ord.remainingAmount > 0) {
+                activeSerial = s;
+            }
+        }
 
-        if (remainingInOrder > 0 && headIdx < serialNumber - 1) {
+        serialNumber = activeSerial != 0 ? activeSerial : serials[serials.length - 1];
+        if (serialNumber > 0 && remainingInOrder > 0 && headIdx < serialNumber - 1) {
             for (uint256 i = headIdx; i < serialNumber - 1; i++) {
                 tokensAhead += phaseQueue[phase][i].remainingAmount;
             }
@@ -555,20 +592,22 @@ contract uBTCPresaleRouter is Ownable, ReentrancyGuard, EIP712 {
 
     /**
      * @notice Post-presale safeguard: once DEX Listing starts (currentPhase == 4 && listingBonusUnlocked),
-     *         sellers can reclaim any unfilled presale escrow tokens to sell on DEX.
+     *         sellers can reclaim any unfilled presale escrow tokens across all locked batches to sell on DEX.
      */
     function reclaimUnfilledAfterListing() external nonReentrant {
         require(currentPhase == 4 && listingBonusUnlocked, "Presale still active");
         uint256 totalReclaim = 0;
 
         for (uint8 p = 0; p < 4; p++) {
-            uint256 serial = userOrderSerial[msg.sender][p];
-            if (serial > 0) {
+            uint256[] storage serials = userOrderSerials[msg.sender][p];
+            for (uint256 i = 0; i < serials.length; i++) {
+                uint256 serial = serials[i];
+                if (serial == 0) continue;
                 QueueOrder storage ord = phaseQueue[p][serial - 1];
                 uint256 rem = ord.remainingAmount;
                 if (rem > 0) {
                     ord.remainingAmount = 0;
-                    userQueuedUBTC[msg.sender][p] = 0;
+                    userQueuedUBTC[msg.sender][p] -= rem;
                     phaseTotalQueuedRemaining[p] -= rem;
                     totalReclaim += rem;
                 }

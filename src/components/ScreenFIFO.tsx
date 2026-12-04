@@ -116,11 +116,30 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
     return listTokens;
   }, [selectedPhase, liveTokens, p2Tokens, p3Tokens, p4Tokens, listTokens]);
 
+  // Unallocated newly bought tokens eligible for incremental escrow lock (preserving min 10% DEX hold)
+  const totalLockedEscrow =
+    (sellPlan.sellLive ?? 0) +
+    (sellPlan.sellPhase2 ?? 0) +
+    (sellPlan.sellPhase3 ?? 0) +
+    (sellPlan.sellPhase4 ?? 0);
+  const minDexHoldRequired =
+    (sellPlan.tokensHeld || 0) >= 10
+      ? Math.max(1, Math.ceil((sellPlan.tokensHeld || 0) * 0.10))
+      : (sellPlan.tokensHeld || 0) > 0
+      ? 1
+      : 0;
+  const unallocatedEscrow = Math.max(
+    0,
+    Math.floor((sellPlan.tokensHeld || 0) - totalLockedEscrow - minDexHoldRequired)
+  );
+  const hasNewTokensToLock = Boolean(sellPlan.planLocked) && unallocatedEscrow >= 1;
+
   // Helper to get user's real rank from merged BSC/DB publicStats or direct routerState
   const getPhaseRank = (phaseId: number): number | null => {
     const list = publicStats?.phaseSummaries?.[phaseId]?.fifoOrders || [];
-    const found = list.find((o) => o.isUser);
-    if (found) return found.orderNumber;
+    const userList = list.filter((o) => o.isUser);
+    const active = userList.find((o) => o.status !== 'filled') || userList[userList.length - 1];
+    if (active) return active.orderNumber;
     if (routerState?.loaded && phaseId < 4 && (routerState.phases[phaseId]?.serialNumber || 0) > 0) {
       return routerState.phases[phaseId].serialNumber;
     }
@@ -132,9 +151,10 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
     return publicStats?.phaseSummaries?.[selectedPhase]?.fifoOrders || [];
   }, [publicStats, selectedPhase]);
 
-  // Calculations for user position
-  const userOrder = orders.find((o) => o.isUser);
-  const userOrderIndex = orders.findIndex((o) => o.isUser);
+  // Calculations for user position (supports multiple sequential batches in the same phase)
+  const userOrders = orders.filter((o) => o.isUser);
+  const userOrder = userOrders.find((o) => o.status !== 'filled') || userOrders[userOrders.length - 1];
+  const userOrderIndex = userOrder ? orders.findIndex((o) => o.id === userOrder.id) : -1;
 
   // Calculate tokens ahead of user
   const tokensAheadOfUser = useMemo(() => {
@@ -314,10 +334,18 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
             type="button"
             onClick={onOpenPlan}
             className={`text-[11px] hover:underline font-semibold cursor-pointer ${
-              sellPlan.planLocked ? 'text-[#ffd700]' : 'text-[#3ddbd0]'
+              hasNewTokensToLock
+                ? 'text-[#34e0a1]'
+                : sellPlan.planLocked
+                ? 'text-[#ffd700]'
+                : 'text-[#3ddbd0]'
             }`}
           >
-            {sellPlan.planLocked ? '🔒 Locked (View)' : 'Edit Split ✏️'}
+            {hasNewTokensToLock
+              ? `+ Lock ${unallocatedEscrow.toLocaleString('en-US')} New uBTC`
+              : sellPlan.planLocked
+              ? '🔒 Locked (View)'
+              : 'Edit Split ✏️'}
           </button>
         </div>
 
@@ -497,12 +525,14 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
             <h3 className="text-xl sm:text-2xl font-extrabold text-white font-display flex items-center gap-2 mt-0.5">
               {userOrder?.status === 'filled' ? (
                 <span className="text-[#34e0a1] flex items-center gap-1.5">
-                  🎉 Order Fully Filled!
+                  🎉 {userOrders.length > 1 ? `All ${userOrders.length} Orders Filled!` : 'Order Fully Filled!'}
                 </span>
               ) : userOrder?.status === 'filling' ? (
                 <span className="text-[#ffb347] flex items-center gap-1.5">
-                  ⚡ Selling Now! (Turn Active)
+                  ⚡ Selling Now! (Slot #{userOrder.orderNumber})
                 </span>
+              ) : userOrders.length > 1 ? (
+                <span>Slots #{userOrders.map((o) => o.orderNumber).join(', #')} in Global Line</span>
               ) : userOrder ? (
                 <span>Slot #{userOrder.orderNumber} in Global Line</span>
               ) : getPhaseRank(selectedPhase) ? (
@@ -517,12 +547,18 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
             type="button"
             onClick={onOpenPlan}
             className={`text-xs font-semibold py-1.5 px-3 rounded-full border transition-all cursor-pointer shrink-0 ${
-              sellPlan.planLocked
+              hasNewTokensToLock
+                ? 'bg-[#34e0a1]/20 text-[#34e0a1] border-[#34e0a1]/50 hover:bg-[#34e0a1] hover:text-[#04202a]'
+                : sellPlan.planLocked
                 ? 'bg-[#ffd700]/15 text-[#ffd700] border-[#ffd700]/40 hover:bg-[#ffd700]/25'
                 : 'bg-[#173246] hover:bg-[#3ddbd0] hover:text-[#04202a] text-[#3ddbd0] border-[#3ddbd0]/30'
             }`}
           >
-            {sellPlan.planLocked ? '🔒 Plan Locked' : 'Edit Allocation'}
+            {hasNewTokensToLock
+              ? `+ Lock ${unallocatedEscrow.toLocaleString('en-US')} uBTC`
+              : sellPlan.planLocked
+              ? '🔒 Plan Locked'
+              : 'Edit Allocation'}
           </button>
         </div>
 

@@ -516,8 +516,9 @@ export async function fetchRecentPurchasesFromBsc(params: {
       const provider = new JsonRpcProvider(url, params.chainId === 97 ? 97 : 56, { staticNetwork: true, batchMaxCount: 1 });
       const head = await provider.getBlockNumber();
       if (head <= 0) continue;
+      const safeHead = Math.max(0, head - 15);
       // Probe eth_getLogs on a 1,000-block window so nodes that reject eth_getLogs are skipped immediately
-      const probeFrom = Math.max(0, head - 1_000);
+      const probeFrom = Math.max(0, safeHead - 1_000);
       const probeResp = await fetch(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -529,7 +530,7 @@ export async function fetchRecentPurchasesFromBsc(params: {
             {
               address: routerAddr,
               fromBlock: '0x' + probeFrom.toString(16),
-              toBlock: '0x' + head.toString(16),
+              toBlock: '0x' + safeHead.toString(16),
             },
           ],
         }),
@@ -537,7 +538,7 @@ export async function fetchRecentPurchasesFromBsc(params: {
       if (probeResp?.error || !Array.isArray(probeResp?.result)) {
         continue;
       }
-      latestBlock = head;
+      latestBlock = safeHead;
       rpcUrl = url;
       break;
     } catch {
@@ -579,9 +580,10 @@ export async function fetchRecentPurchasesFromBsc(params: {
     if (from === 0) break;
   }
 
-  const rawLogs: Array<{ topics: string[]; data: string; transactionHash: string; blockNumber: string }> = [];
-  for (let i = 0; i < chunks.length; i += 6) {
-    const batch = chunks.slice(i, i + 6).map(async ([from, to]) => {
+  const fetchChunkLogs = async (from: number, to: number): Promise<Array<{ topics: string[]; data: string; transactionHash: string; blockNumber: string }>> => {
+    let currentTo = to;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (currentTo < from) return [];
       const resp = await fetch(rpcUrl, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -593,19 +595,29 @@ export async function fetchRecentPurchasesFromBsc(params: {
             {
               address: routerAddr,
               fromBlock: '0x' + from.toString(16),
-              toBlock: '0x' + to.toString(16),
+              toBlock: '0x' + currentTo.toString(16),
             },
           ],
         }),
       }).then((r) => r.json());
-      if (resp?.error) {
-        throw new Error(resp.error.message || 'eth_getLogs RPC error');
+      if (!resp?.error && Array.isArray(resp?.result)) {
+        return resp.result as Array<{ topics: string[]; data: string; transactionHash: string; blockNumber: string }>;
       }
-      if (!Array.isArray(resp?.result)) {
-        throw new Error('eth_getLogs returned unexpected payload');
+      const errMsg = String(resp?.error?.message || '');
+      if (errMsg.toLowerCase().includes('beyond current head') && attempt < 2) {
+        const headMatch = errMsg.match(/head\s+(\d+)/i);
+        const reportedHead = headMatch ? Number(headMatch[1]) : 0;
+        currentTo = reportedHead > 0 ? Math.max(from, reportedHead - 10) : Math.max(from, currentTo - 120);
+        continue;
       }
-      return resp.result as Array<{ topics: string[]; data: string; transactionHash: string; blockNumber: string }>;
-    });
+      throw new Error(errMsg || 'eth_getLogs RPC error');
+    }
+    return [];
+  };
+
+  const rawLogs: Array<{ topics: string[]; data: string; transactionHash: string; blockNumber: string }> = [];
+  for (let i = 0; i < chunks.length; i += 6) {
+    const batch = chunks.slice(i, i + 6).map(([from, to]) => fetchChunkLogs(from, to));
     const settled = await Promise.all(batch);
     for (const arr of settled) rawLogs.push(...arr);
   }

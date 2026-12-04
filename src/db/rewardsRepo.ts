@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   mlmReferrals,
@@ -277,31 +277,46 @@ export async function getUserRewardsStatusFromSql(
   try {
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
-    const userRows = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
-    const storedWallet = userRows[0]?.walletAddress || '';
-    const effectiveWallet = /^0x[a-fA-F0-9]{40}$/.test(storedWallet)
-      ? storedWallet
-      : /^0x[a-fA-F0-9]{40}$/.test(walletAddressHint)
-      ? walletAddressHint
-      : '';
-    const lowerWallet =
-      effectiveWallet && effectiveWallet.toLowerCase() !== '0x0000000000000000000000000000000000000000'
-        ? effectiveWallet.toLowerCase()
+    const hintWallet =
+      /^0x[a-fA-F0-9]{40}$/.test(walletAddressHint) &&
+      walletAddressHint.toLowerCase() !== '0x0000000000000000000000000000000000000000'
+        ? walletAddressHint.trim()
         : '';
 
-    const placeholderOwner = lowerWallet ? `wallet-${lowerWallet}` : '';
+    let effectiveWallet = hintWallet;
+    if (!effectiveWallet) {
+      const userRows = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
+      const storedWallet = userRows[0]?.walletAddress || '';
+      if (
+        /^0x[a-fA-F0-9]{40}$/.test(storedWallet) &&
+        storedWallet.toLowerCase() !== '0x0000000000000000000000000000000000000000'
+      ) {
+        effectiveWallet = storedWallet.trim();
+      }
+    }
 
-    const refOwnerFilter = lowerWallet
-      ? or(
-          eq(mlmReferrals.ownerId, uid),
-          eq(mlmReferrals.ownerId, placeholderOwner),
-          sql`lower(${mlmReferrals.referrerWallet}) = ${lowerWallet}`
-        )
-      : eq(mlmReferrals.ownerId, uid);
+    if (!effectiveWallet) {
+      return {
+        directsCount: 0,
+        teamVolumeUSD: 0,
+        monthlyVolumeUSD: 0,
+        legAVolumeUSD: 0,
+        legBVolumeUSD: 0,
+        otherLegsVolumeUSD: 0,
+        tokensHeld: 0,
+        totalPresaleTurnoverUSD: 0,
+        claimLogs: [],
+      };
+    }
 
-    const planOwnerFilter = lowerWallet
-      ? or(eq(sellPlans.ownerId, uid), sql`lower(${sellPlans.walletAddress}) = ${lowerWallet}`)
-      : eq(sellPlans.ownerId, uid);
+    const lowerWallet = effectiveWallet.toLowerCase();
+
+    const refOwnerFilter = and(
+      sql`lower(${mlmReferrals.referrerWallet}) = ${lowerWallet}`,
+      sql`lower(${mlmReferrals.buyerWallet}) != ${lowerWallet}`
+    );
+
+    const planOwnerFilter = sql`lower(${sellPlans.walletAddress}) = ${lowerWallet}`;
 
     const [planRows, allRefs, monthlyRefs, claimRows, turnoverRows] = await Promise.all([
       db.select().from(sellPlans).where(planOwnerFilter),
@@ -313,11 +328,7 @@ export async function getUserRewardsStatusFromSql(
       db
         .select()
         .from(rewardClaims)
-        .where(
-          lowerWallet
-            ? or(eq(rewardClaims.ownerId, uid), sql`lower(${rewardClaims.walletAddress}) = ${lowerWallet}`)
-            : eq(rewardClaims.ownerId, uid)
-        )
+        .where(sql`lower(${rewardClaims.walletAddress}) = ${lowerWallet}`)
         .orderBy(desc(rewardClaims.createdAt)),
       db
         .select({
@@ -326,14 +337,16 @@ export async function getUserRewardsStatusFromSql(
         .from(sellPlans),
     ]);
 
-    let invitedUsersCount = 0;
-    if (lowerWallet) {
-      const invited = await db
-        .select({ count: sql<number>`count(*)` })
-        .from(users)
-        .where(sql`lower(${users.referredByWallet}) = ${lowerWallet}`);
-      invitedUsersCount = Number(invited[0]?.count || 0);
-    }
+    const invited = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(users)
+      .where(
+        and(
+          sql`lower(${users.referredByWallet}) = ${lowerWallet}`,
+          sql`lower(${users.walletAddress}) != ${lowerWallet}`
+        )
+      );
+    const invitedUsersCount = Number(invited[0]?.count || 0);
 
     const l1Refs = allRefs.filter((r) => Number(r.level) === 1);
     const directsCount = Math.max(l1Refs.length, invitedUsersCount);

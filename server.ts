@@ -194,7 +194,9 @@ app.put('/api/profile', requireAuth, async (req: AuthRequest, res: Response) => 
 // Get authenticated investor sell plan
 app.get('/api/sell-plan', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const sellPlan = await getUserSellPlanFromSql(req.user!.uid);
+    const walletParam = typeof req.query?.wallet === 'string' ? req.query.wallet.trim() : '';
+    const safeWallet = isValidAddress(walletParam) ? walletParam : '';
+    const sellPlan = await getUserSellPlanFromSql(req.user!.uid, safeWallet);
     res.json({ sellPlan });
   } catch (error) {
     console.error('GET /api/sell-plan error:', error);
@@ -202,15 +204,15 @@ app.get('/api/sell-plan', requireAuth, async (req: AuthRequest, res: Response) =
   }
 });
 
-// Save authenticated investor sell plan (enforces 10% Live Cap & irreversible on-chain escrow lock)
+// Save authenticated investor sell plan (enforces 10% Live Cap & irreversible cumulative on-chain escrow batches)
 app.put('/api/sell-plan', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const meta = resolveAuthMeta(req);
     const body = req.body || {};
     const cfg = await getPresaleConfigFromSql();
-    const existing = await getUserSellPlanFromSql(meta.uid);
-    const incomingPlan = body.sellPlan || {};
     const walletAddr = typeof body.walletAddress === 'string' ? body.walletAddress.trim() : '';
+    const existing = await getUserSellPlanFromSql(meta.uid, walletAddr);
+    const incomingPlan = body.sellPlan || {};
 
     if (body.reconcileOnChain === true && isValidAddress(walletAddr) && isValidAddress(cfg.presaleContract)) {
       const chainState = await readWalletPresaleStateOnBsc({
@@ -278,16 +280,30 @@ app.put('/api/sell-plan', requireAuth, async (req: AuthRequest, res: Response) =
         });
       }
 
-      const lockingNow = Boolean(incomingPlan.planLocked) && !existing?.planLocked;
-      if (lockingNow) {
-        validateSellPlanLockRules(incomingPlan);
-      }
-      const totalQueueP1To4 =
+      const prevEscrowSum = existing
+        ? (existing.sellLive || 0) +
+          (existing.sellPhase2 || 0) +
+          (existing.sellPhase3 || 0) +
+          (existing.sellPhase4 || 0)
+        : 0;
+      const nextEscrowSum =
         (Number(incomingPlan.sellLive) || 0) +
         (Number(incomingPlan.sellPhase2) || 0) +
         (Number(incomingPlan.sellPhase3) || 0) +
         (Number(incomingPlan.sellPhase4) || 0);
-      if (lockingNow && totalQueueP1To4 > 0) {
+
+      if (existing?.planLocked && nextEscrowSum < prevEscrowSum - 0.0001) {
+        res.status(400).json({ error: 'Previously locked escrow tokens cannot be reduced.' });
+        return;
+      }
+
+      const lockingNow =
+        Boolean(incomingPlan.planLocked) &&
+        (!existing?.planLocked || nextEscrowSum > prevEscrowSum + 0.0001);
+      if (lockingNow) {
+        validateSellPlanLockRules(incomingPlan);
+      }
+      if (lockingNow && nextEscrowSum > prevEscrowSum + 0.0001) {
         const lockTxHash = typeof body.lockTxHash === 'string' ? body.lockTxHash : '';
         await verifyRouterTxOnBsc({
           chainId: cfg.chainId,

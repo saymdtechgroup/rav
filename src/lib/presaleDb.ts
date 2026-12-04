@@ -252,13 +252,15 @@ export async function fetchAdminVoucherStatus(
 
 export function subscribeToUserSellPlan(
   user: User,
-  onPlanUpdate: (plan: SellPlan) => void
+  onPlanUpdate: (plan: SellPlan) => void,
+  walletAddress = ''
 ): () => void {
   let active = true;
 
   const pull = async () => {
     try {
-      const data = await apiRequest<{ sellPlan: SellPlan | null }>('/api/sell-plan', { user });
+      const qs = walletAddress ? `?wallet=${encodeURIComponent(walletAddress)}` : '';
+      const data = await apiRequest<{ sellPlan: SellPlan | null }>(`/api/sell-plan${qs}`, { user });
       if (active && data.sellPlan) {
         onPlanUpdate(data.sellPlan);
       }

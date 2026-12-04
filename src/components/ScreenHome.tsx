@@ -172,7 +172,9 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
   const fifoSummary = publicStats?.phaseSummaries?.[fifoTargetPhaseId];
   const fifoTokensOnSale = fifoSummary?.queuedTokens || 0;
   const fifoQueueValueUSD = fifoTokensOnSale * fifoPhaseMeta.price;
-  const userFifoOrder = fifoSummary?.fifoOrders?.find((o) => o.isUser);
+  const userFifoOrder =
+    fifoSummary?.fifoOrders?.find((o) => o.isUser && o.status !== 'filled') ||
+    fifoSummary?.fifoOrders?.find((o) => o.isUser);
   const userFifoTokensAhead = userFifoOrder
     ? (fifoSummary?.fifoOrders || [])
         .filter((o) => o.orderNumber < userFifoOrder.orderNumber)

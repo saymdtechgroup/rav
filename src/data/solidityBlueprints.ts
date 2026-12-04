@@ -35,7 +35,7 @@ export const SOLIDITY_BLUEPRINTS: SolidityContractDoc[] = [
     filename: 'contracts/uBTCPresaleRouter.sol',
     title: 'Full Remix-Ready Dual-Wallet Presale Router (BEP-20 + EIP-712)',
     summary:
-      'Complete contract: 8M Fresh Supply (1M/1M/2M/4M @ $0.50/$2.50/$12.50/$62.50) + 7M Seller Resale = 15M Vol, $312.50 Listing, On-Chain FIFO Serial Numbers, Escrow Lock, 50/50 Direct Buyer, 80/10/10 Split & EIP-712.',
+      'Complete contract: 8M Fresh Supply (1M/1M/2M/4M @ $0.50/$2.50/$12.50/$62.50) + 7M Seller Resale = 15M Vol, $312.50 Listing, Multi-Batch Incremental Escrow Lock & Current-Tail FIFO Serials, 50/50 Direct Buyer, 80/10/10 Split & EIP-712.',
     code: ubtcRouterSol,
   },
   {
