@@ -1443,3 +1443,202 @@ export async function syncRecentBscReferralsToSql(params: {
 
   return bscSyncInFlight;
 }
+
+export async function adminAssignUplineAndRebuildMlmInSql(params: {
+  buyerWallet: string;
+  uplineWallet: string;
+}): Promise<{
+  buyerWallet: string;
+  uplineWallet: string;
+  rebuiltBuysCount: number;
+  createdMlmRows: number;
+}> {
+  const buyerWallet = clampStr(params.buyerWallet, 64);
+  const uplineWallet = clampStr(params.uplineWallet, 64);
+
+  if (!isNonZeroWallet(buyerWallet) || !isNonZeroWallet(uplineWallet)) {
+    throw new Error('Valid non-zero BEP-20 Buyer Wallet and Upline Wallet (0x...) are required.');
+  }
+
+  const buyerLower = buyerWallet.toLowerCase();
+  const uplineLower = uplineWallet.toLowerCase();
+  if (buyerLower === uplineLower) {
+    throw new Error('Buyer wallet and Upline wallet cannot be the same.');
+  }
+
+  const allUsers = await db.select().from(users).orderBy(asc(users.createdAt));
+  const refByWalletMap = new Map<string, string>();
+  for (const u of allUsers) {
+    const wLower = String(u.walletAddress || '').trim().toLowerCase();
+    const r = String(u.referredByWallet || '').trim();
+    if (wLower && isNonZeroWallet(r) && !refByWalletMap.has(wLower)) {
+      refByWalletMap.set(wLower, r);
+    }
+  }
+
+  // Prevent circular referral loops (upline chain must not lead back to buyer)
+  const visitedCheck = new Set<string>([buyerLower]);
+  let cursor = uplineLower;
+  for (let hop = 0; hop < 30; hop++) {
+    if (!cursor) break;
+    if (visitedCheck.has(cursor)) {
+      throw new Error('Circular referral loop detected: upline chain already includes this buyer.');
+    }
+    visitedCheck.add(cursor);
+    const parent = refByWalletMap.get(cursor);
+    cursor = parent && isNonZeroWallet(parent) ? parent.toLowerCase() : '';
+  }
+
+  const buyerUser = await resolveUplineUserByWallet(buyerWallet);
+  await resolveUplineUserByWallet(uplineWallet);
+
+  await db
+    .update(users)
+    .set({ referredByWallet: uplineWallet, updatedAt: new Date() })
+    .where(sql`lower(${users.walletAddress}) = ${buyerLower}`);
+
+  await db
+    .update(transactions)
+    .set({ referrerWallet: uplineWallet })
+    .where(and(eq(transactions.type, 'buy'), sql`lower(${transactions.walletAddress}) = ${buyerLower}`));
+
+  // Find buyer + all downstream wallets under buyer so L2-L20 cascade upward automatically
+  const [freshUsers, l1Refs] = await Promise.all([
+    db.select().from(users),
+    db.select().from(mlmReferrals).where(eq(mlmReferrals.level, 1)),
+  ]);
+
+  const childrenMap = new Map<string, Set<string>>();
+  const addEdge = (parent: string, child: string) => {
+    const p = parent.trim().toLowerCase();
+    const c = child.trim().toLowerCase();
+    if (!p || !c || p === c) return;
+    if (!childrenMap.has(p)) childrenMap.set(p, new Set());
+    childrenMap.get(p)!.add(c);
+  };
+  for (const u of freshUsers) {
+    if (isNonZeroWallet(u.referredByWallet || '') && isNonZeroWallet(u.walletAddress || '')) {
+      addEdge(u.referredByWallet, u.walletAddress);
+    }
+  }
+  for (const r of l1Refs) {
+    if (isNonZeroWallet(r.referrerWallet || '') && isNonZeroWallet(r.buyerWallet || '')) {
+      addEdge(r.referrerWallet, r.buyerWallet);
+    }
+  }
+
+  const affectedBuyers = new Set<string>([buyerLower]);
+  const bfsQueue = [buyerLower];
+  while (bfsQueue.length > 0) {
+    const curr = bfsQueue.shift()!;
+    const kids = childrenMap.get(curr);
+    if (!kids) continue;
+    for (const k of kids) {
+      if (!affectedBuyers.has(k)) {
+        affectedBuyers.add(k);
+        bfsQueue.push(k);
+      }
+    }
+  }
+
+  const buyTxsAll = await db
+    .select()
+    .from(transactions)
+    .where(eq(transactions.type, 'buy'))
+    .orderBy(asc(transactions.createdAt));
+
+  const affectedBuyTxs = buyTxsAll.filter((t) =>
+    affectedBuyers.has(String(t.walletAddress || '').trim().toLowerCase())
+  );
+
+  const allDirectSales = await db.select().from(directSales);
+  const directSalesByHash = new Map<string, number>();
+  for (const ds of allDirectSales) {
+    const h = String(ds.txHash || '').trim().toLowerCase();
+    if (h) {
+      directSalesByHash.set(h, Number(ds.companyProceedsUSD) || 0);
+    }
+  }
+
+  let rebuiltBuysCount = 0;
+  let createdMlmRows = 0;
+
+  for (const tx of affectedBuyTxs) {
+    const txWallet = String(tx.walletAddress || '').trim();
+    const txWalletLower = txWallet.toLowerCase();
+    const cleanTx = String(tx.txHash || '').trim();
+    if (!/^0x[a-fA-F0-9]{64}$/.test(cleanTx)) continue;
+    const txKey = cleanTx.toLowerCase();
+
+    const matchedBuyer =
+      freshUsers.find(
+        (u) => String(u.walletAddress || '').trim().toLowerCase() === txWalletLower && !u.uid.startsWith('wallet-')
+      ) ||
+      freshUsers.find((u) => String(u.walletAddress || '').trim().toLowerCase() === txWalletLower) ||
+      buyerUser;
+
+    const existingRows = await db
+      .select()
+      .from(mlmReferrals)
+      .where(sql`${mlmReferrals.refId} LIKE ${`mlm-${txKey}-L%`}`);
+
+    const settledL1 = existingRows.find(
+      (r) => Number(r.level) === 1 && r.claimed === true && (Number(r.commissionEarnedUSD) || 0) > 0
+    );
+
+    // Clear only unclaimed or zero-commission rows so recalculated L1-L20 cascade cleanly,
+    // while preserving any L1 on-chain or already-withdrawn voucher payout.
+    await db
+      .delete(mlmReferrals)
+      .where(
+        and(
+          sql`${mlmReferrals.refId} LIKE ${`mlm-${txKey}-L%`}`,
+          sql`NOT (${mlmReferrals.claimed} = true AND ${mlmReferrals.commissionEarnedUSD} > 0)`
+        )
+      );
+
+    const effectiveRefHint =
+      txWalletLower === buyerLower
+        ? uplineWallet
+        : isNonZeroWallet(matchedBuyer.referredByWallet || '')
+        ? matchedBuyer.referredByWallet
+        : tx.referrerWallet || '';
+
+    const usdtPaidUSD = Number(tx.amountUSD) || 0;
+    const companyShareUSD = directSalesByHash.has(txKey) ? directSalesByHash.get(txKey)! : usdtPaidUSD;
+
+    const created = await distributeMlmUplinesInSql({
+      buyerInput: {
+        uid: matchedBuyer.uid,
+        displayName: matchedBuyer.displayName,
+        email: matchedBuyer.email,
+        walletAddress: txWallet,
+        referredByWallet: effectiveRefHint,
+        authType: matchedBuyer.authType === 'google' ? 'google' : 'wallet',
+      },
+      txHash: txKey,
+      buyerWallet: txWallet,
+      referrerWalletHint: effectiveRefHint,
+      usdtPaidUSD,
+      tokensBoughtUBTC: Number(tx.tokensUBTC) || 0,
+      companyShareUSD,
+      onChainReferral: settledL1
+        ? {
+            referrer: settledL1.referrerWallet,
+            commissionBasisUSD: Number(settledL1.totalInvestedUSD) || companyShareUSD,
+            commissionUSD: Number(settledL1.commissionEarnedUSD) || 0,
+          }
+        : undefined,
+    });
+
+    rebuiltBuysCount += 1;
+    createdMlmRows += created.length;
+  }
+
+  return {
+    buyerWallet,
+    uplineWallet,
+    rebuiltBuysCount,
+    createdMlmRows,
+  };
+}

@@ -251,6 +251,25 @@ export const BuyModal: React.FC<BuyModalProps> = ({
       return;
     }
 
+    const typedRef = refInput.trim();
+    const typedSeller = sellerInput.trim();
+    let effectiveReferrer = referredByWallet.trim();
+    if (!effectiveReferrer && typedRef) {
+      if (!/^0x[a-fA-F0-9]{40}$/.test(typedRef)) {
+        setStatusMsg({
+          text: 'Sponsor / Referrer wallet address sahi 0x... format me enter karein ya blank chhodein.',
+          isError: true,
+        });
+        return;
+      }
+      effectiveReferrer = typedRef;
+      onUpdateReferredBy(typedRef);
+    }
+    const effectiveDirectSeller = directSellerWallet.trim() || typedSeller;
+    if (!directSellerWallet && typedSeller && /^0x[a-fA-F0-9]{40}$/.test(typedSeller)) {
+      onUpdateDirectSeller(typedSeller);
+    }
+
     setIsProcessing(true);
     setStatusMsg({
       text: `🛡️ Safe Exact Approval: Authorizing exact ${parsedPay} USDT only…`,
@@ -263,8 +282,8 @@ export const BuyModal: React.FC<BuyModalProps> = ({
         usdtContract,
         presaleContract,
         usdtAmountUSD: payInUSD,
-        directSeller: useDirectSellerLink && isPresalePhase ? directSellerWallet : '',
-        referrer: referredByWallet,
+        directSeller: useDirectSellerLink && isPresalePhase ? effectiveDirectSeller : '',
+        referrer: effectiveReferrer,
         onProgress: (msg) => setStatusMsg({ text: msg, isError: false }),
       });
 
@@ -289,8 +308,8 @@ export const BuyModal: React.FC<BuyModalProps> = ({
         companyProceedsUSD: actualCompanyProceeds,
         referralCommissionUSD: actualReferralUSD,
         commissionBasisUSD,
-        referrerWallet: referredByWallet,
-        directSellerWallet,
+        referrerWallet: effectiveReferrer,
+        directSellerWallet: effectiveDirectSeller,
         packageTier: detectedTier,
         eliteBonusTokens: actualBonus,
       });
@@ -488,34 +507,41 @@ export const BuyModal: React.FC<BuyModalProps> = ({
             </button>
           </div>
 
-          {editingRefs ? (
+          {editingRefs || !hasReferrer ? (
             <div className="space-y-2 bg-[#081826] p-2.5 rounded-xl border border-[#1d3a4c]">
+              {!hasReferrer && (
+                <div className="text-[10px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
+                  No Sponsor link (?ref=) detected in this wallet browser. Paste your Sponsor&apos;s BEP-20 wallet below before buying if someone invited you.
+                </div>
+              )}
               <div>
-                <label className="text-[10px] text-[#8fb0b8] block mb-0.5">Referrer Wallet (?ref=)</label>
+                <label className="text-[10px] text-[#8fb0b8] block mb-0.5">Referrer / Sponsor Wallet (?ref=)</label>
                 <input
                   type="text"
                   value={refInput}
                   onChange={(e) => setRefInput(e.target.value)}
-                  placeholder="0x..."
-                  className="w-full bg-[#0f2536] border border-[#1d3a4c] rounded-lg px-2 py-1 text-[11px] font-mono text-white outline-none"
+                  placeholder="0x... (Optional Sponsor Wallet)"
+                  className="w-full bg-[#0f2536] border border-[#1d3a4c] rounded-lg px-2 py-1 text-[11px] font-mono text-white outline-none focus:border-[#3ddbd0]"
                 />
               </div>
-              <div>
-                <label className="text-[10px] text-[#8fb0b8] block mb-0.5">Direct Seller Wallet (?directSeller=)</label>
-                <input
-                  type="text"
-                  value={sellerInput}
-                  onChange={(e) => setSellerInput(e.target.value)}
-                  placeholder="0x..."
-                  className="w-full bg-[#0f2536] border border-[#1d3a4c] rounded-lg px-2 py-1 text-[11px] font-mono text-white outline-none"
-                />
-              </div>
+              {editingRefs && (
+                <div>
+                  <label className="text-[10px] text-[#8fb0b8] block mb-0.5">Direct Seller Wallet (?directSeller=)</label>
+                  <input
+                    type="text"
+                    value={sellerInput}
+                    onChange={(e) => setSellerInput(e.target.value)}
+                    placeholder="0x..."
+                    className="w-full bg-[#0f2536] border border-[#1d3a4c] rounded-lg px-2 py-1 text-[11px] font-mono text-white outline-none focus:border-[#3ddbd0]"
+                  />
+                </div>
+              )}
               <button
                 type="button"
                 onClick={handleSaveRefInputs}
                 className="w-full py-1.5 rounded-lg bg-[#0b7f86] text-white text-[11px] font-bold cursor-pointer"
               >
-                Apply Captured Params
+                Apply Sponsor Wallet
               </button>
             </div>
           ) : (

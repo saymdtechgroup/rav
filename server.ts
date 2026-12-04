@@ -6,6 +6,7 @@ import { createServer as createViteServer } from 'vite';
 import { requireAdmin, requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import { getOrCreateUser } from './src/db/users.ts';
 import {
+  adminAssignUplineAndRebuildMlmInSql,
   claimAllMLMReferralsInSql,
   distributeMlmUplinesInSql,
   ensureInvestorProfileAndPlanInSql,
@@ -715,6 +716,31 @@ app.get('/api/admin/dashboard', requireAuth, requireAdmin, async (_req: AuthRequ
   } catch (error) {
     console.error('GET /api/admin/dashboard error:', error);
     res.status(500).json({ error: 'Failed to load admin dashboard data' });
+  }
+});
+
+// Admin-only: bind or fix a buyer's upline referrer wallet and rebuild downstream L1-L20 MLM rows
+app.post('/api/admin/referrals/assign-upline', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const body = req.body || {};
+    const buyerWallet = typeof body.buyerWallet === 'string' ? body.buyerWallet.trim() : '';
+    const uplineWallet = typeof body.uplineWallet === 'string' ? body.uplineWallet.trim() : '';
+    if (!isValidAddress(buyerWallet) || !isValidAddress(uplineWallet)) {
+      res.status(400).json({ error: 'Valid non-zero BEP-20 Buyer Wallet and Upline Wallet (0x...) are required.' });
+      return;
+    }
+    await triggerBscBackfillSafe();
+    const result = await adminAssignUplineAndRebuildMlmInSql({ buyerWallet, uplineWallet });
+    res.json(result);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Failed to assign upline referrer';
+    const isClientErr =
+      msg.includes('Valid') ||
+      msg.includes('cannot be the same') ||
+      msg.includes('Circular') ||
+      msg.includes('required');
+    console.error('POST /api/admin/referrals/assign-upline error:', error);
+    res.status(isClientErr ? 400 : 500).json({ error: msg });
   }
 });
 

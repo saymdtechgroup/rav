@@ -455,6 +455,32 @@ export async function fetchAdminDashboardData(adminUser: User): Promise<AdminDas
   return apiRequest<AdminDashboardPayload>('/api/admin/dashboard', { user: adminUser });
 }
 
+export async function assignAdminUplineInDatabase(
+  adminUser: User,
+  payload: { buyerWallet: string; uplineWallet: string }
+): Promise<{
+  buyerWallet: string;
+  uplineWallet: string;
+  rebuiltBuysCount: number;
+  createdMlmRows: number;
+}> {
+  if (!isAdminUser(adminUser)) {
+    throw new Error('Unauthorized: Admin verification required.');
+  }
+  const res = await apiRequest<{
+    buyerWallet: string;
+    uplineWallet: string;
+    rebuiltBuysCount: number;
+    createdMlmRows: number;
+  }>('/api/admin/referrals/assign-upline', {
+    method: 'POST',
+    user: adminUser,
+    body: payload,
+  });
+  emitLedgerRefresh();
+  return res;
+}
+
 export function subscribeToRewardConfig(
   onUpdate: (config: RewardGlobalConfig) => void
 ): () => void {

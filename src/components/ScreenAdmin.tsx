@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { ADMIN_EMAIL, isAdminUser } from '../lib/firebase';
 import {
+  assignAdminUplineInDatabase,
   fetchAdminDashboardData,
   fetchAdminVoucherStatus,
   resetRewardConfigInDatabase,
@@ -105,6 +106,9 @@ export const ScreenAdmin: React.FC<ScreenAdminProps> = ({
   const [showSolidityContracts, setShowSolidityContracts] = useState(false);
   const [selectedContractId, setSelectedContractId] = useState<'zusd' | 'ubtc' | 'router'>('router');
   const [copiedSolKey, setCopiedSolKey] = useState<string | null>(null);
+  const [assignBuyerWallet, setAssignBuyerWallet] = useState('');
+  const [assignUplineWallet, setAssignUplineWallet] = useState('');
+  const [assigningUpline, setAssigningUpline] = useState(false);
 
   useEffect(() => {
     setDraftConfig({
@@ -332,6 +336,39 @@ export const ScreenAdmin: React.FC<ScreenAdminProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAdmin, firebaseUser?.uid]);
+
+  const handleAssignUpline = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!firebaseUser || !isAdmin) return;
+    const buyer = assignBuyerWallet.trim();
+    const upline = assignUplineWallet.trim();
+    if (!isValidEvmAddress(buyer) || !isValidEvmAddress(upline)) {
+      setErrorMsg('Buyer Wallet aur Upline Wallet dono valid non-zero BEP-20 address (0x...) hone chahiye.');
+      return;
+    }
+    if (buyer.toLowerCase() === upline.toLowerCase()) {
+      setErrorMsg('Buyer aur Upline wallet same nahi ho sakte.');
+      return;
+    }
+    setAssigningUpline(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const res = await assignAdminUplineInDatabase(firebaseUser, {
+        buyerWallet: buyer,
+        uplineWallet: upline,
+      });
+      await loadData();
+      setAssignBuyerWallet('');
+      setStatusMsg(
+        `✓ Upline ${shortAddr(res.uplineWallet)} linked to ${shortAddr(res.buyerWallet)} · ${res.rebuiltBuysCount} buy(s) rebuilt (${res.createdMlmRows} MLM row(s)).`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to bind upline referrer.');
+    } finally {
+      setAssigningUpline(false);
+    }
+  };
 
   const summary = useMemo(() => {
     const totalWallets = payload.investors.length;
@@ -1759,6 +1796,7 @@ export const ScreenAdmin: React.FC<ScreenAdminProps> = ({
                 <thead>
                   <tr className="border-b border-[#1d3a4c] text-[#8fb0b8]">
                     <th className="py-2.5 pr-3 font-medium">Wallet &amp; Identity</th>
+                    <th className="py-2.5 px-3 font-medium">Upline (?ref=)</th>
                     <th className="py-2.5 px-3 font-medium text-right">Held uBTC</th>
                     <th className="py-2.5 px-3 font-medium text-right">P1 (10%)</th>
                     <th className="py-2.5 px-3 font-medium text-right">Phase 2</th>
@@ -1779,6 +1817,41 @@ export const ScreenAdmin: React.FC<ScreenAdminProps> = ({
                         <div className="text-[11px] text-[#8fb0b8]">
                           {inv.displayName} <span aria-hidden="true">·</span> {inv.authType === 'wallet' ? 'Wallet session' : inv.email || 'Google'}
                         </div>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        {inv.referredByWallet ? (
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-[#3ddbd0]">{shortAddr(inv.referredByWallet)}</span>
+                            {inv.walletAddress && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAssignBuyerWallet(inv.walletAddress);
+                                  setActiveTab('referrals');
+                                }}
+                                className="text-[10px] text-[#8fb0b8] hover:text-white underline cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[#8fb0b8]">No Referrer</span>
+                            {inv.walletAddress && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAssignBuyerWallet(inv.walletAddress);
+                                  setActiveTab('referrals');
+                                }}
+                                className="px-2 py-0.5 rounded bg-[#173246] hover:bg-[#0b7f86] text-[#3ddbd0] hover:text-white text-[10px] font-semibold cursor-pointer"
+                              >
+                                + Bind
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-white font-semibold">
                         {inv.sellPlan.tokensHeld.toLocaleString('en-US')}
@@ -1861,44 +1934,110 @@ export const ScreenAdmin: React.FC<ScreenAdminProps> = ({
               </table>
             </div>
           )
-        ) : filteredReferrals.length === 0 ? (
-          <div className="py-10 text-center text-xs text-[#8fb0b8]">
-            No referral commission entries found yet.
-          </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-[#1d3a4c] text-[#8fb0b8]">
-                  <th className="py-2.5 pr-3 font-medium">Buyer Wallet</th>
-                  <th className="py-2.5 px-3 font-medium">Referrer Wallet</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Level</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Basis USD</th>
-                  <th className="py-2.5 px-3 font-medium text-right">8% Bonus</th>
-                  <th className="py-2.5 pl-3 font-medium text-right">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#1d3a4c]/50">
-                {filteredReferrals.map((r) => (
-                  <tr key={r.id} className="hover:bg-[#0f2536]/60 transition-colors">
-                    <td className="py-2.5 pr-3 font-mono text-white">{shortAddr(r.buyerWallet)}</td>
-                    <td className="py-2.5 px-3 font-mono text-[#3ddbd0]">{shortAddr(r.referrerWallet)}</td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#8fb0b8]">L{r.level}</td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-white">
-                      ${r.totalInvestedUSD.toFixed(2)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#34e0a1] font-semibold">
-                      ${r.commissionEarnedUSD.toFixed(2)}
-                    </td>
-                    <td className="py-2.5 pl-3 text-right">
-                      <span className={r.claimed ? 'text-[#34e0a1]' : 'text-[#ffd700]'}>
-                        {r.claimed ? 'Claimed' : 'Pending'}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="space-y-4">
+            <form
+              onSubmit={(e) => void handleAssignUpline(e)}
+              className="rounded-xl bg-[#081826] border border-[#1d3a4c] p-3.5 space-y-3"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-bold text-[#3ddbd0]">
+                    Attach / Fix Upline Referrer (?ref=) &amp; Rebuild MLM Tree
+                  </h4>
+                  <p className="text-[11px] text-[#8fb0b8] mt-0.5">
+                    Agar kisi investor ne bina referral link ke buy kiya hai to yahan unka Upline Sponsor wallet link karein. Missing L1 (8%) aur downstream L2–L20 commissions turant Upline ke EIP-712 Voucher balance me credit ho jayenge.
+                  </p>
+                </div>
+              </div>
+
+              <datalist id="admin-wallet-options">
+                {payload.investors
+                  .filter((inv) => isValidEvmAddress(inv.walletAddress))
+                  .map((inv) => (
+                    <option key={inv.uid} value={inv.walletAddress}>
+                      {shortAddr(inv.walletAddress)} · {inv.sellPlan.tokensHeld.toLocaleString('en-US')} uBTC
+                    </option>
+                  ))}
+              </datalist>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+                <div>
+                  <label className="block text-[11px] text-[#8fb0b8] mb-1">
+                    Buyer / Downline Wallet (0x...)
+                  </label>
+                  <input
+                    type="text"
+                    list="admin-wallet-options"
+                    value={assignBuyerWallet}
+                    onChange={(e) => setAssignBuyerWallet(e.target.value)}
+                    placeholder="0x... (e.g. 300 uBTC buyer)"
+                    className="w-full rounded-lg bg-[#0b1f31] border border-[#1d3a4c] px-3 py-2 text-xs font-mono text-white placeholder-[#567483] focus:outline-none focus:border-[#3ddbd0]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[#8fb0b8] mb-1">
+                    Upline / Sponsor Wallet (0x...)
+                  </label>
+                  <input
+                    type="text"
+                    list="admin-wallet-options"
+                    value={assignUplineWallet}
+                    onChange={(e) => setAssignUplineWallet(e.target.value)}
+                    placeholder="0x... (e.g. 290 uBTC upline)"
+                    className="w-full rounded-lg bg-[#0b1f31] border border-[#1d3a4c] px-3 py-2 text-xs font-mono text-white placeholder-[#567483] focus:outline-none focus:border-[#3ddbd0]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={assigningUpline}
+                  className="px-4 py-2 rounded-lg bg-gradient-to-r from-[#0b7f86] to-[#3ddbd0] text-[#04202a] text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                >
+                  {assigningUpline ? 'Rebuilding Tree…' : 'Attach Upline & Rebuild MLM'}
+                </button>
+              </div>
+            </form>
+
+            {filteredReferrals.length === 0 ? (
+              <div className="py-10 text-center text-xs text-[#8fb0b8]">
+                No referral commission entries found yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[#1d3a4c] text-[#8fb0b8]">
+                      <th className="py-2.5 pr-3 font-medium">Buyer Wallet</th>
+                      <th className="py-2.5 px-3 font-medium">Referrer Wallet</th>
+                      <th className="py-2.5 px-3 font-medium text-right">Level</th>
+                      <th className="py-2.5 px-3 font-medium text-right">Basis USD</th>
+                      <th className="py-2.5 px-3 font-medium text-right">Commission</th>
+                      <th className="py-2.5 pl-3 font-medium text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#1d3a4c]/50">
+                    {filteredReferrals.map((r) => (
+                      <tr key={r.id} className="hover:bg-[#0f2536]/60 transition-colors">
+                        <td className="py-2.5 pr-3 font-mono text-white">{shortAddr(r.buyerWallet)}</td>
+                        <td className="py-2.5 px-3 font-mono text-[#3ddbd0]">{shortAddr(r.referrerWallet)}</td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#8fb0b8]">L{r.level}</td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-white">
+                          ${r.totalInvestedUSD.toFixed(2)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#34e0a1] font-semibold">
+                          ${r.commissionEarnedUSD.toFixed(2)}
+                        </td>
+                        <td className="py-2.5 pl-3 text-right">
+                          <span className={r.claimed ? 'text-[#34e0a1]' : 'text-[#ffd700]'}>
+                            {r.claimed ? 'Settled / Paid' : 'Voucher Pending'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </div>
