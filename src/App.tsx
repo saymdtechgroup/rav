@@ -555,6 +555,7 @@ export default function App() {
             setWalletName(w.name);
             setConnectedChainId(chainId);
             setWalletConnected(true);
+            void ensureWalletAuthSession(matched);
             return;
           }
         } catch {
@@ -796,9 +797,19 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Auto-initialize silent wallet auth session if wallet is connected without firebaseUser
+  useEffect(() => {
+    if (walletConnected && /^0x[a-fA-F0-9]{40}$/.test(walletAddress) && !firebaseUser) {
+      void ensureWalletAuthSession(walletAddress);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [walletConnected, walletAddress, firebaseUser]);
+
   // Re-subscribe SellPlan, MLM referrals, Direct Sales, and Rewards whenever Firebase user OR connected wallet changes
   useEffect(() => {
-    if (!firebaseUser) {
+    const activeAddr = walletConnected && /^0x[a-fA-F0-9]{40}$/.test(walletAddress) ? walletAddress : '';
+
+    if (!firebaseUser && !activeAddr) {
       setMlmLiveMembers([]);
       setMlmBonusClaimableUSD(0);
       setMlmClaimHistory([]);
@@ -807,44 +818,44 @@ export default function App() {
       return;
     }
 
-    const activeAddr = walletConnected && /^0x[a-fA-F0-9]{40}$/.test(walletAddress) ? walletAddress : '';
-
-    const unsubPlan = subscribeToUserSellPlan(
-      firebaseUser,
-      (cloudPlan) => {
-        const snap = onChainSnapshotRef.current;
-        const snapMatchesActive =
-          snap.rState?.loaded &&
-          snap.walletAddress &&
-          activeAddr &&
-          snap.walletAddress.toLowerCase() === activeAddr.toLowerCase();
-        const safePlan = snapMatchesActive
-          ? reconcileSellPlanWithOnChain(cloudPlan, snap.rState!, snap.ubtcBalance)
-          : cloudPlan;
-        setSellPlan(safePlan);
-        try {
-          localStorage.setItem(STORAGE_KEY_PLAN, JSON.stringify(safePlan));
-        } catch {
-          // ignore
-        }
-        if (snapMatchesActive) {
-          const staleCloud =
-            Math.abs((cloudPlan.tokensHeld || 0) - (safePlan.tokensHeld || 0)) > 0.0001 ||
-            Math.abs((cloudPlan.buyPrice || 0) - (safePlan.buyPrice || 0)) > 0.0001 ||
-            Boolean(cloudPlan.planLocked) !== Boolean(safePlan.planLocked);
-          const reconcileKey = `${snap.walletAddress.toLowerCase()}|${safePlan.tokensHeld}|${safePlan.buyPrice}|${safePlan.planLocked ? 1 : 0}|${safePlan.sellLive}|${safePlan.sellPhase2}|${safePlan.sellPhase3}|${safePlan.sellPhase4}|${safePlan.sellListing}`;
-          if (staleCloud && lastReconciledDbKeyRef.current !== reconcileKey) {
-            lastReconciledDbKeyRef.current = reconcileKey;
-            void saveSellPlanToDatabase(firebaseUser, safePlan, snap.walletAddress, {
-              reconcileOnChain: true,
-            }).catch(() => {
-              lastReconciledDbKeyRef.current = '';
-            });
-          }
-        }
-      },
-      activeAddr
-    );
+    const unsubPlan = firebaseUser
+      ? subscribeToUserSellPlan(
+          firebaseUser,
+          (cloudPlan) => {
+            const snap = onChainSnapshotRef.current;
+            const snapMatchesActive =
+              snap.rState?.loaded &&
+              snap.walletAddress &&
+              activeAddr &&
+              snap.walletAddress.toLowerCase() === activeAddr.toLowerCase();
+            const safePlan = snapMatchesActive
+              ? reconcileSellPlanWithOnChain(cloudPlan, snap.rState!, snap.ubtcBalance)
+              : cloudPlan;
+            setSellPlan(safePlan);
+            try {
+              localStorage.setItem(STORAGE_KEY_PLAN, JSON.stringify(safePlan));
+            } catch {
+              // ignore
+            }
+            if (snapMatchesActive) {
+              const staleCloud =
+                Math.abs((cloudPlan.tokensHeld || 0) - (safePlan.tokensHeld || 0)) > 0.0001 ||
+                Math.abs((cloudPlan.buyPrice || 0) - (safePlan.buyPrice || 0)) > 0.0001 ||
+                Boolean(cloudPlan.planLocked) !== Boolean(safePlan.planLocked);
+              const reconcileKey = `${snap.walletAddress.toLowerCase()}|${safePlan.tokensHeld}|${safePlan.buyPrice}|${safePlan.planLocked ? 1 : 0}|${safePlan.sellLive}|${safePlan.sellPhase2}|${safePlan.sellPhase3}|${safePlan.sellPhase4}|${safePlan.sellListing}`;
+              if (staleCloud && lastReconciledDbKeyRef.current !== reconcileKey) {
+                lastReconciledDbKeyRef.current = reconcileKey;
+                void saveSellPlanToDatabase(firebaseUser, safePlan, snap.walletAddress, {
+                  reconcileOnChain: true,
+                }).catch(() => {
+                  lastReconciledDbKeyRef.current = '';
+                });
+              }
+            }
+          },
+          activeAddr
+        )
+      : () => {};
 
     const unsubMlm = subscribeToMLMReferrals(
       firebaseUser,
@@ -856,9 +867,11 @@ export default function App() {
       activeAddr
     );
 
-    const unsubDirect = subscribeToDirectSales(firebaseUser, activeAddr, (sales) => {
-      setDirectSales(sales);
-    });
+    const unsubDirect = firebaseUser
+      ? subscribeToDirectSales(firebaseUser, activeAddr, (sales) => {
+          setDirectSales(sales);
+        })
+      : () => {};
 
     const unsubRewards = subscribeToUserRewardsStatus(
       firebaseUser,
@@ -1726,6 +1739,7 @@ export default function App() {
         plan={sellPlan}
         chainId={globalConfig.chainId}
         walletConnected={walletConnected}
+        supportsIncrementalLock={Boolean(routerState?.supportsIncrementalLock)}
         ubtcContract={globalConfig.ubtcContract || LIVE_CONTRACT_DEFAULTS.ubtcContract}
         presaleContract={globalConfig.presaleContract || LIVE_CONTRACT_DEFAULTS.presaleContract}
         onConnectWallet={handleToggleWallet}

@@ -282,7 +282,7 @@ export function subscribeToUserSellPlan(
 }
 
 export function subscribeToMLMReferrals(
-  user: User,
+  user: User | null,
   onUpdate: (
     members: MLMDownlineMember[],
     unclaimedBonusUSD: number,
@@ -291,17 +291,37 @@ export function subscribeToMLMReferrals(
   walletAddress = ''
 ): () => void {
   let active = true;
+  const hasWallet = /^0x[a-fA-F0-9]{40}$/.test(walletAddress.trim());
 
   const pull = async () => {
     try {
-      const qs = walletAddress ? `?wallet=${encodeURIComponent(walletAddress)}` : '';
-      const data = await apiRequest<{
-        members: MLMDownlineMember[];
-        unclaimedBonusUSD: number;
-        claimHistory?: MLMClaimRecord[];
-      }>(`/api/mlm-referrals${qs}`, { user });
-      if (active) {
-        onUpdate(data.members || [], data.unclaimedBonusUSD || 0, data.claimHistory || []);
+      const qs = hasWallet ? `?wallet=${encodeURIComponent(walletAddress.trim())}` : '';
+      if (user) {
+        try {
+          const data = await apiRequest<{
+            members: MLMDownlineMember[];
+            unclaimedBonusUSD: number;
+            claimHistory?: MLMClaimRecord[];
+          }>(`/api/mlm-referrals${qs}`, { user });
+          if (active) {
+            onUpdate(data.members || [], data.unclaimedBonusUSD || 0, data.claimHistory || []);
+          }
+          return;
+        } catch (authErr) {
+          if (!hasWallet) throw authErr;
+        }
+      }
+      if (hasWallet) {
+        const pub = await apiRequest<{
+          members: MLMDownlineMember[];
+          unclaimedBonusUSD: number;
+          claimHistory?: MLMClaimRecord[];
+        }>(`/api/public/wallet-team?wallet=${encodeURIComponent(walletAddress.trim())}`, {
+          requireAuth: false,
+        });
+        if (active) {
+          onUpdate(pub.members || [], pub.unclaimedBonusUSD || 0, pub.claimHistory || []);
+        }
       }
     } catch (error) {
       console.error('MLM referrals sync failed:', error);
@@ -544,18 +564,35 @@ export async function resetRewardConfigInDatabase(
 }
 
 export function subscribeToUserRewardsStatus(
-  user: User,
+  user: User | null,
   onUpdate: (status: UserRewardsStatus) => void,
   walletAddress = ''
 ): () => void {
   let active = true;
+  const hasWallet = /^0x[a-fA-F0-9]{40}$/.test(walletAddress.trim());
 
   const pull = async () => {
     try {
-      const qs = walletAddress ? `?wallet=${encodeURIComponent(walletAddress)}` : '';
-      const data = await apiRequest<{ status: UserRewardsStatus }>(`/api/rewards/me${qs}`, { user });
-      if (active && data.status) {
-        onUpdate(data.status);
+      const qs = hasWallet ? `?wallet=${encodeURIComponent(walletAddress.trim())}` : '';
+      if (user) {
+        try {
+          const data = await apiRequest<{ status: UserRewardsStatus }>(`/api/rewards/me${qs}`, { user });
+          if (active && data.status) {
+            onUpdate(data.status);
+          }
+          return;
+        } catch (authErr) {
+          if (!hasWallet) throw authErr;
+        }
+      }
+      if (hasWallet) {
+        const pub = await apiRequest<{ rewardsStatus?: UserRewardsStatus }>(
+          `/api/public/wallet-team?wallet=${encodeURIComponent(walletAddress.trim())}`,
+          { requireAuth: false }
+        );
+        if (active && pub.rewardsStatus) {
+          onUpdate(pub.rewardsStatus);
+        }
       }
     } catch (error) {
       console.error('User rewards status sync failed:', error);

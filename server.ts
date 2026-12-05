@@ -124,6 +124,46 @@ app.get('/api/public/stats', async (req: Request, res: Response) => {
   }
 });
 
+// Read-only wallet-scoped MLM team & rank summary fallback for Web3 wallet browsers
+app.get('/api/public/wallet-team', async (req: Request, res: Response) => {
+  try {
+    const walletParam = typeof req.query?.wallet === 'string' ? req.query.wallet.trim() : '';
+    if (!isValidAddress(walletParam) || walletParam.toLowerCase() === '0x0000000000000000000000000000000000000000') {
+      res.json({
+        members: [],
+        unclaimedBonusUSD: 0,
+        claimHistory: [],
+        rewardsStatus: {
+          directsCount: 0,
+          teamVolumeUSD: 0,
+          monthlyVolumeUSD: 0,
+          legAVolumeUSD: 0,
+          legBVolumeUSD: 0,
+          otherLegsVolumeUSD: 0,
+          tokensHeld: 0,
+          totalPresaleTurnoverUSD: 0,
+          claimLogs: [],
+        },
+      });
+      return;
+    }
+    await triggerBscBackfillSafe();
+    const [mlmData, rewardsStatus] = await Promise.all([
+      getUserMLMReferralsFromSql('', walletParam),
+      getUserRewardsStatusFromSql('', walletParam),
+    ]);
+    res.json({
+      members: mlmData.members,
+      unclaimedBonusUSD: mlmData.unclaimedBonusUSD,
+      claimHistory: mlmData.claimHistory,
+      rewardsStatus,
+    });
+  } catch (error) {
+    console.error('GET /api/public/wallet-team error:', error);
+    res.status(500).json({ error: 'Failed to load wallet team summary' });
+  }
+});
+
 // Admin-only update of global presale configuration
 app.put('/api/config', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
   try {

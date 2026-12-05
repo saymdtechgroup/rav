@@ -129,7 +129,11 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
   const totalTeamMembers = levelStats.reduce((sum, l) => sum + l.memberCount, 0);
   const totalActiveMembers = levelStats.reduce((sum, l) => sum + l.activeCount, 0);
   const totalTeamVolumeUSD = levelStats.reduce((sum, l) => sum + l.totalVolumeUSD, 0);
-  const totalEarnedIncomeUSD = levelStats.reduce((sum, l) => sum + l.earnedIncomeUSD, 0);
+  const dbEarnedIncomeUSD = levelStats.reduce((sum, l) => sum + l.earnedIncomeUSD, 0);
+  const totalEarnedIncomeUSD = Math.max(
+    dbEarnedIncomeUSD,
+    Number((onChainBalance + claimableBalance).toFixed(2))
+  );
 
   const userSelfInvestUSD = Number(((sellPlan?.tokensHeld || 0) * (sellPlan?.buyPrice || 0.5)).toFixed(2));
   const userHeldUBTC = sellPlan?.tokensHeld || 0;

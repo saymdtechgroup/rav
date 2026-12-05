@@ -489,6 +489,33 @@ export interface OnChainPurchaseEventRecord {
   };
 }
 
+export async function fetchOnChainUserReferrer(params: {
+  chainId: number;
+  presaleContract: string;
+  walletAddress: string;
+}): Promise<string> {
+  const routerAddr = String(params.presaleContract || '').trim();
+  const buyerAddr = String(params.walletAddress || '').trim();
+  if (!isValidAddress(routerAddr) || !isValidAddress(buyerAddr)) {
+    return '';
+  }
+  try {
+    return await withRpcProvider(params.chainId, async (provider) => {
+      const routerRead = new Contract(
+        routerAddr,
+        ['function userReferrer(address) view returns (address)'],
+        provider
+      );
+      const ref = String(await routerRead.userReferrer(buyerAddr));
+      return isValidAddress(ref) && ref.toLowerCase() !== '0x0000000000000000000000000000000000000000'
+        ? ref
+        : '';
+    });
+  } catch {
+    return '';
+  }
+}
+
 export async function fetchRecentPurchasesFromBsc(params: {
   chainId: number;
   presaleContract: string;
@@ -517,8 +544,8 @@ export async function fetchRecentPurchasesFromBsc(params: {
       const head = await provider.getBlockNumber();
       if (head <= 0) continue;
       const safeHead = Math.max(0, head - 15);
-      // Probe eth_getLogs on a 1,000-block window so nodes that reject eth_getLogs are skipped immediately
-      const probeFrom = Math.max(0, safeHead - 1_000);
+      // Probe eth_getLogs on a 4,500-block window so nodes with tight range caps are validated accurately
+      const probeFrom = Math.max(0, safeHead - 4_500);
       const probeResp = await fetch(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -570,54 +597,82 @@ export async function fetchRecentPurchasesFromBsc(params: {
   const startBlock =
     params.fromBlock && params.fromBlock > 0
       ? Math.min(params.fromBlock, latestBlock)
-      : Math.max(0, latestBlock - (params.lookbackBlocks ?? 200_000));
+      : Math.max(0, latestBlock - (params.lookbackBlocks ?? 450_000));
 
   const chunks: Array<[number, number]> = [];
-  const chunkSize = 9_500;
+  const chunkSize = 4_500;
   for (let to = latestBlock; to >= startBlock; to -= chunkSize) {
     const from = Math.max(startBlock, to - chunkSize + 1);
     chunks.push([from, to]);
     if (from === 0) break;
   }
 
-  const fetchChunkLogs = async (from: number, to: number): Promise<Array<{ topics: string[]; data: string; transactionHash: string; blockNumber: string }>> => {
+  type RawLogItem = { topics: string[]; data: string; transactionHash: string; blockNumber: string };
+
+  const fetchChunkLogs = async (from: number, to: number): Promise<RawLogItem[]> => {
     let currentTo = to;
     for (let attempt = 0; attempt < 3; attempt++) {
       if (currentTo < from) return [];
-      const resp = await fetch(rpcUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'eth_getLogs',
-          params: [
-            {
-              address: routerAddr,
-              fromBlock: '0x' + from.toString(16),
-              toBlock: '0x' + currentTo.toString(16),
-            },
-          ],
-        }),
-      }).then((r) => r.json());
-      if (!resp?.error && Array.isArray(resp?.result)) {
-        return resp.result as Array<{ topics: string[]; data: string; transactionHash: string; blockNumber: string }>;
+      try {
+        const resp = await fetch(rpcUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'eth_getLogs',
+            params: [
+              {
+                address: routerAddr,
+                fromBlock: '0x' + from.toString(16),
+                toBlock: '0x' + currentTo.toString(16),
+              },
+            ],
+          }),
+        }).then((r) => r.json());
+        if (!resp?.error && Array.isArray(resp?.result)) {
+          return resp.result as RawLogItem[];
+        }
+        const errMsg = String(resp?.error?.message || '');
+        const lowerErr = errMsg.toLowerCase();
+        if (lowerErr.includes('beyond current head') && attempt < 2) {
+          const headMatch = errMsg.match(/head\s+(\d+)/i);
+          const reportedHead = headMatch ? Number(headMatch[1]) : 0;
+          currentTo = reportedHead > 0 ? Math.max(from, reportedHead - 10) : Math.max(from, currentTo - 120);
+          continue;
+        }
+        if (currentTo - from > 500) {
+          const mid = Math.floor((from + currentTo) / 2);
+          const [left, right] = await Promise.all([
+            fetchChunkLogs(from, mid),
+            fetchChunkLogs(mid + 1, currentTo),
+          ]);
+          return [...left, ...right];
+        }
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+          continue;
+        }
+      } catch {
+        if (currentTo - from > 500) {
+          const mid = Math.floor((from + currentTo) / 2);
+          const [left, right] = await Promise.all([
+            fetchChunkLogs(from, mid),
+            fetchChunkLogs(mid + 1, currentTo),
+          ]);
+          return [...left, ...right];
+        }
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+        }
       }
-      const errMsg = String(resp?.error?.message || '');
-      if (errMsg.toLowerCase().includes('beyond current head') && attempt < 2) {
-        const headMatch = errMsg.match(/head\s+(\d+)/i);
-        const reportedHead = headMatch ? Number(headMatch[1]) : 0;
-        currentTo = reportedHead > 0 ? Math.max(from, reportedHead - 10) : Math.max(from, currentTo - 120);
-        continue;
-      }
-      throw new Error(errMsg || 'eth_getLogs RPC error');
     }
     return [];
   };
 
-  const rawLogs: Array<{ topics: string[]; data: string; transactionHash: string; blockNumber: string }> = [];
-  for (let i = 0; i < chunks.length; i += 6) {
-    const batch = chunks.slice(i, i + 6).map(([from, to]) => fetchChunkLogs(from, to));
+  const rawLogs: RawLogItem[] = [];
+  for (let i = 0; i < chunks.length; i += 3) {
+    const batch = chunks.slice(i, i + 3).map(([from, to]) => fetchChunkLogs(from, to));
     const settled = await Promise.all(batch);
     for (const arr of settled) rawLogs.push(...arr);
   }

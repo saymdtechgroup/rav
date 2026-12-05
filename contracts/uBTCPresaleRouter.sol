@@ -424,7 +424,8 @@ contract uBTCPresaleRouter is Ownable, ReentrancyGuard, EIP712 {
     ) external nonReentrant {
         require(currentPhase < 4, "Presale closed");
         uint256 totalQueue = phase1Amount + phase2Amount + phase3Amount + phase4Amount;
-        uint256 held = userHeldUBTC[msg.sender];
+        uint256 walletAndEscrow = ubtc.balanceOf(msg.sender) + userTotalEscrowedUBTC[msg.sender];
+        uint256 held = userHeldUBTC[msg.sender] > walletAndEscrow ? userHeldUBTC[msg.sender] : walletAndEscrow;
         uint256 minDexHold = held >= 10 ether ? (held * 10) / 100 : 0;
         require(
             totalQueue > 0 && userTotalEscrowedUBTC[msg.sender] + totalQueue + minDexHold <= held,
@@ -747,5 +748,60 @@ contract uBTCPresaleRouter is Ownable, ReentrancyGuard, EIP712 {
         require(currentPhase == 4, "Presale not finished");
         listingBonusUnlocked = true;
         emit ListingBonusUnlocked();
+    }
+
+    /**
+     * @notice Owner-only v1 -> v2 migration helper: preserves prior referrers, held uBTC,
+     *         and USD self-investment eligibility from an earlier Presale Router deployment.
+     */
+    function syncLegacyUsers(
+        address[] calldata users,
+        address[] calldata referrers,
+        uint256[] calldata heldUBTC,
+        uint256[] calldata investedUSD18
+    ) external onlyOwner {
+        uint256 len = users.length;
+        require(
+            len <= 100 &&
+            referrers.length == len &&
+            heldUBTC.length == len &&
+            investedUSD18.length == len,
+            "Invalid batch length"
+        );
+        for (uint256 i = 0; i < len; i++) {
+            address u = users[i];
+            if (u == address(0)) continue;
+            address r = referrers[i];
+            if (userReferrer[u] == address(0) && r != address(0) && r != u) {
+                userReferrer[u] = r;
+            }
+            if (heldUBTC[i] > userHeldUBTC[u]) {
+                userHeldUBTC[u] = heldUBTC[i];
+            }
+            if (investedUSD18[i] > userTotalInvestedUSD18[u]) {
+                userTotalInvestedUSD18[u] = investedUSD18[i];
+            }
+        }
+    }
+
+    /**
+     * @notice Owner-only v1 -> v2 migration helper: carries forward prior phase tokens sold and USDT raised.
+     */
+    function syncLegacyPhaseStats(
+        uint8 phase,
+        uint256 tokensSold,
+        uint256 companyRaisedUSDT
+    ) external onlyOwner {
+        require(phase < 4 && tokensSold <= phaseSupplyCap[phase], "Invalid phase stats");
+        if (tokensSold > phaseTokensSold[phase]) {
+            uint256 deltaTokens = tokensSold - phaseTokensSold[phase];
+            phaseTokensSold[phase] = tokensSold;
+            totalCompanyTokensSold += deltaTokens;
+        }
+        if (companyRaisedUSDT > phaseCompanyRaisedUSDT[phase]) {
+            uint256 deltaUsdt = companyRaisedUSDT - phaseCompanyRaisedUSDT[phase];
+            phaseCompanyRaisedUSDT[phase] = companyRaisedUSDT;
+            totalCompanyRaisedUSDT += deltaUsdt;
+        }
     }
 }

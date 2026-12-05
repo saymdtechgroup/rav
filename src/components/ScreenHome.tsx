@@ -200,12 +200,19 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
     userFifoOrder?.orderNumber ||
     (routerState?.loaded && fifoTargetPhaseId < 4 ? routerState.phases[fifoTargetPhaseId]?.serialNumber || 0 : 0);
 
-  // Live MLM stats from PostgreSQL
+  // Live MLM stats from PostgreSQL + On-Chain L1 Router claimable
+  const routerOnChainClaimable = routerState?.loaded ? Math.max(0, routerState.claimableUSDT || 0) : 0;
   const mlmL1Members = mlmMembers.filter((m) => m.level === 1);
-  const mlmL1IncomeUSD = mlmL1Members.reduce((s, m) => s + (m.commissionEarnedUSD || 0), 0);
-  const mlmTotalIncomeUSD =
+  const mlmL1IncomeUSD = Math.max(
+    mlmL1Members.reduce((s, m) => s + (m.commissionEarnedUSD || 0), 0),
+    routerOnChainClaimable
+  );
+  const mlmTotalIncomeUSD = Math.max(
     mlmMembers.reduce((s, m) => s + (m.commissionEarnedUSD || 0), 0) +
-    (sellPlan.buybackRoyaltyEarnedUSD || 0);
+      (sellPlan.buybackRoyaltyEarnedUSD || 0),
+    Number((routerOnChainClaimable + mlmClaimableUSD).toFixed(2))
+  );
+  const mlmClaimableTotalUSD = Number((mlmClaimableUSD + routerOnChainClaimable).toFixed(2));
   const mlmActiveMembersCount = mlmMembers.filter((m) => m.status === 'active').length;
 
   // Live Rank & Rewards evaluation from PostgreSQL
@@ -773,7 +780,7 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
           <div className="bg-[#0b1f31] p-3 rounded-xl border border-[#1d3a4c]">
             <span className="text-[#8fb0b8] text-[11px] block">Claimable Now</span>
             <b className="text-[#ffb347] font-mono text-sm sm:text-base block mt-0.5 tabular-nums">
-              ${mlmClaimableUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              ${mlmClaimableTotalUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </b>
             <span className="text-[10px] text-[#8fb0b8]">$10 Min · 5% Admin Fee</span>
           </div>

@@ -132,7 +132,8 @@ export const ScreenFIFO: React.FC<ScreenFIFOProps> = ({
     0,
     Math.floor((sellPlan.tokensHeld || 0) - totalLockedEscrow - minDexHoldRequired)
   );
-  const hasNewTokensToLock = Boolean(sellPlan.planLocked) && unallocatedEscrow >= 1;
+  const hasNewTokensToLock =
+    Boolean(routerState?.supportsIncrementalLock) && Boolean(sellPlan.planLocked) && unallocatedEscrow >= 1;
 
   // Helper to get user's real rank from merged BSC/DB publicStats or direct routerState
   const getPhaseRank = (phaseId: number): number | null => {

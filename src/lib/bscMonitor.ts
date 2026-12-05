@@ -1387,6 +1387,7 @@ export interface UserRouterOnChainState {
   userTotalInvestedUSD: number;
   lockedBonusUBTC: number;
   hasLockedSellPlan: boolean;
+  supportsIncrementalLock?: boolean;
   claimableUSDT: number;
   phases: UserPhaseQueueStatus[];
 }
@@ -1405,6 +1406,7 @@ export async function fetchUserRouterState(params: {
     userTotalInvestedUSD: 0,
     lockedBonusUBTC: 0,
     hasLockedSellPlan: false,
+    supportsIncrementalLock: false,
     claimableUSDT: 0,
     phases: [],
   };
@@ -1438,6 +1440,7 @@ export async function fetchUserRouterState(params: {
       investedRes,
       lockedBonusRes,
       hasLockedRes,
+      supportsIncrRes,
       claimableRes,
       ...phaseRes
     ] = await Promise.all([
@@ -1447,6 +1450,7 @@ export async function fetchUserRouterState(params: {
       callView('userTotalInvestedUSD18', [userAddr]).catch(() => [BigInt(0)]),
       callView('lockedBonusUBTC', [userAddr]),
       callView('hasLockedSellPlan', [userAddr]),
+      callView('supportsIncrementalLock').catch(() => [false]),
       callView('claimableUSDT', [userAddr]),
       ...[0, 1, 2, 3].map((p) => callView('getUserQueueStatus', [userAddr, p])),
     ]);
@@ -1468,6 +1472,7 @@ export async function fetchUserRouterState(params: {
       userTotalInvestedUSD: formatBigIntUnits(BigInt(investedRes[0] || 0), 18, 2),
       lockedBonusUBTC: formatBigIntUnits(BigInt(lockedBonusRes[0] || 0), 18, 4),
       hasLockedSellPlan: Boolean(hasLockedRes[0]),
+      supportsIncrementalLock: Boolean(supportsIncrRes[0]),
       claimableUSDT: formatBigIntUnits(BigInt(claimableRes[0] || 0), usdtDec, 2),
       phases,
     };

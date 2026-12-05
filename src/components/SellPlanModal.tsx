@@ -8,6 +8,7 @@ interface SellPlanModalProps {
   plan: SellPlan;
   chainId?: number;
   walletConnected?: boolean;
+  supportsIncrementalLock?: boolean;
   ubtcContract?: string;
   presaleContract?: string;
   onConnectWallet?: () => void;
@@ -69,6 +70,7 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
   plan,
   chainId = 56,
   walletConnected = false,
+  supportsIncrementalLock = false,
   ubtcContract = LIVE_CONTRACT_DEFAULTS.ubtcContract,
   presaleContract = LIVE_CONTRACT_DEFAULTS.presaleContract,
   onConnectWallet,
@@ -106,7 +108,7 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
       : 0;
     const unallocPool = Math.max(0, Number((held - prevEscrowSum).toFixed(4)));
     const newEscrowRoom = Math.max(0, Math.floor(unallocPool - minDex));
-    const hasIncrementalRoom = Boolean(plan.planLocked) && newEscrowRoom >= 1;
+    const hasIncrementalRoom = Boolean(supportsIncrementalLock) && Boolean(plan.planLocked) && newEscrowRoom >= 1;
 
     setTokensHeld(held.toString());
     setBoughtPhase(bPhase);
@@ -144,7 +146,7 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
       setSellP4((plan.sellPhase4 ?? 0).toString());
       setSellListing((plan.sellListing ?? minDex).toString());
     }
-  }, [plan, isOpen]);
+  }, [plan, isOpen, supportsIncrementalLock]);
 
   if (!isOpen) return null;
 
@@ -159,7 +161,7 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
   const minListingRequired = getMinListingRequired(nHeld);
   const unallocatedPool = Math.max(0, Number((nHeld - alreadyEscrowed).toFixed(4)));
   const maxNewEscrowAllowed = Math.max(0, Math.floor(unallocatedPool - minListingRequired));
-  const isIncrementalBatch = Boolean(plan.planLocked) && maxNewEscrowAllowed >= 1;
+  const isIncrementalBatch = Boolean(supportsIncrementalLock) && Boolean(plan.planLocked) && maxNewEscrowAllowed >= 1;
   const isLocked = Boolean(plan.planLocked) && !isIncrementalBatch;
 
   // In first-time mode, activePool = nHeld. In incremental Batch #2+ mode, activePool = unallocatedPool.
@@ -520,9 +522,21 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
           </div>
         ) : isLocked ? (
           <div className="bg-[#ffd700]/10 border border-[#ffd700]/40 rounded-2xl p-3 mb-3 text-xs text-[#ffd700]">
-            <b className="block text-sm mb-0.5">🔒 Current Portfolio Fully Allocated (Read-Only)</b>
+            <b className="block text-sm mb-0.5">
+              {supportsIncrementalLock
+                ? '🔒 Current Portfolio Fully Allocated (Read-Only)'
+                : '🔒 1 Escrow Lock Per Wallet Completed (Read-Only)'}
+            </b>
             <p className="text-[#e6f4f5]/90 leading-snug">
-              Your escrow tokens are queued in Phases 1–4 FIFO and your remaining wallet balance is reserved for DEX Listing. If you purchase more uBTC later, this screen will automatically unlock a new batch option for those new tokens.
+              {supportsIncrementalLock ? (
+                <>
+                  Your escrow tokens are queued in Phases 1–4 FIFO and your remaining wallet balance is reserved for DEX Listing. If you purchase more uBTC later, this screen will automatically unlock a new batch option for those new tokens.
+                </>
+              ) : (
+                <>
+                  Your Phases 1–4 FIFO escrow lock ({alreadyEscrowed.toLocaleString('en-US')} uBTC) is active and protected on-chain. Extra uBTC purchased later remains safely in your wallet for DEX Listing ({nList.toLocaleString('en-US')} uBTC); to lock another batch into Phase 1–4 escrow, buy from a new wallet.
+                </>
+              )}
             </p>
             {plan.planLockedAt && (
               <span className="block text-[10px] font-mono text-[#ffd700]/80 mt-1">
@@ -534,7 +548,10 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
           <div className="bg-[#ffb347]/10 border border-[#ffb347]/35 rounded-2xl p-2.5 mb-3 text-[11px] text-[#ffb347] leading-snug">
             <b>⚠️ Strict Tokenomics &amp; Final Escrow Lock:</b> Live Phase accepts{' '}
             <b className="text-white">0% to Max 10%</b>, and DEX Listing requires{' '}
-            <b className="text-white">Minimum 10% (≥{minListingRequired.toLocaleString('en-US')} uBTC)</b>. Locked FIFO batches cannot be reduced, though future token purchases can be locked as new batches.
+            <b className="text-white">Minimum 10% (≥{minListingRequired.toLocaleString('en-US')} uBTC)</b>.{' '}
+            {supportsIncrementalLock
+              ? 'Locked FIFO batches cannot be reduced, though future token purchases can be locked as new batches.'
+              : 'Once locked, allocations are final — 1 escrow lock per wallet.'}
           </div>
         )}
 
@@ -1031,7 +1048,9 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
             <span className="leading-snug">
               {isIncrementalBatch
                 ? <>I confirm queuing this <b className="text-[#34e0a1]">new batch</b> into Escrow at the current FIFO tail (previous FIFO slots remain untouched).</>
-                : <>I confirm that this phase allocation is <b className="text-[#ffd700]">final</b> — once locked, it cannot be reduced (new buys can be added later).</>}
+                : supportsIncrementalLock
+                ? <>I confirm that this phase allocation is <b className="text-[#ffd700]">final</b> — once locked, it cannot be reduced (new buys can be added later).</>
+                : <>I confirm that this phase allocation is <b className="text-[#ffd700]">final &amp; permanent</b> — 1 escrow lock per wallet; once locked, it cannot be edited again.</>}
             </span>
           </label>
         )}
@@ -1039,8 +1058,10 @@ export const SellPlanModal: React.FC<SellPlanModalProps> = ({
         {/* Action Buttons */}
         {isLocked ? (
           <div className="flex gap-2">
-            <div className="flex-1 bg-[#173246]/70 border border-[#ffd700]/30 text-[#ffd700] rounded-xl py-3 font-semibold text-xs text-center select-none">
-              🔒 Locked — Buy More uBTC to Add New Batch
+            <div className="flex-1 bg-[#173246]/70 border border-[#ffd700]/30 text-[#ffd700] rounded-xl py-3 font-semibold text-xs text-center select-none px-2">
+              {supportsIncrementalLock
+                ? '🔒 Locked — Buy More uBTC to Add New Batch'
+                : '🔒 1 Escrow Lock per wallet completed'}
             </div>
             <button
               type="button"

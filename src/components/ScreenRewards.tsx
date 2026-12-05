@@ -66,12 +66,18 @@ export const ScreenRewards: React.FC<ScreenRewardsProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!firebaseUser) return;
-    const unsub = subscribeToUserRewardsStatus(firebaseUser, (st) => {
-      setUserStatus(st);
-    });
+    const activeAddr =
+      walletConnected && /^0x[a-fA-F0-9]{40}$/.test(walletAddress) ? walletAddress : '';
+    if (!firebaseUser && !activeAddr) return;
+    const unsub = subscribeToUserRewardsStatus(
+      firebaseUser ?? null,
+      (st) => {
+        setUserStatus(st);
+      },
+      activeAddr
+    );
     return () => unsub();
-  }, [firebaseUser]);
+  }, [firebaseUser, walletConnected, walletAddress]);
 
   const { rankTiers, legRatio, adminSettings, fastTrackMilestones, celebrityClub } = rewardConfig;
 
