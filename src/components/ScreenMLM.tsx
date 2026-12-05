@@ -104,7 +104,10 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
     const rule = activeMlmRules.levelRules?.find((r) => r.level === levelNum);
     const liveRate = rule ? rule.ratePercent : defaultRate;
     const membersInLevel = liveMembers.filter((m) => m.level === levelNum);
-    const activeInLevel = membersInLevel.filter((m) => m.status === 'active').length;
+    const uniqueLevelWallets = new Set(membersInLevel.map((m) => m.wallet.trim().toLowerCase()));
+    const uniqueLevelActiveWallets = new Set(
+      membersInLevel.filter((m) => m.status === 'active').map((m) => m.wallet.trim().toLowerCase())
+    );
     const totalVol = Number(
       membersInLevel.reduce((sum, m) => sum + (m.totalInvestedUSD || 0), 0).toFixed(2)
     );
@@ -116,8 +119,8 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
       level: levelNum,
       ratePercent: liveRate,
       name: levelNum === 1 ? 'Level 1 (Direct)' : `Level ${levelNum} (Tier ${levelNum})`,
-      memberCount: membersInLevel.length,
-      activeCount: activeInLevel,
+      memberCount: uniqueLevelWallets.size,
+      activeCount: uniqueLevelActiveWallets.size,
       totalVolumeUSD: totalVol,
       totalTokensBought: totalTokens,
       earnedIncomeUSD: earnedUSD,
@@ -125,9 +128,11 @@ export const ScreenMLM: React.FC<ScreenMLMProps> = ({
     };
   });
 
-  // Aggregate totals & Admin-Controlled Eligibility Check
-  const totalTeamMembers = levelStats.reduce((sum, l) => sum + l.memberCount, 0);
-  const totalActiveMembers = levelStats.reduce((sum, l) => sum + l.activeCount, 0);
+  // Aggregate totals & Admin-Controlled Eligibility Check (strictly unique wallets)
+  const totalTeamMembers = new Set(liveMembers.map((m) => m.wallet.trim().toLowerCase())).size;
+  const totalActiveMembers = new Set(
+    liveMembers.filter((m) => m.status === 'active').map((m) => m.wallet.trim().toLowerCase())
+  ).size;
   const totalTeamVolumeUSD = levelStats.reduce((sum, l) => sum + l.totalVolumeUSD, 0);
   const dbEarnedIncomeUSD = levelStats.reduce((sum, l) => sum + l.earnedIncomeUSD, 0);
   const totalEarnedIncomeUSD = Math.max(

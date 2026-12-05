@@ -337,8 +337,8 @@ export async function getUserRewardsStatusFromSql(
         .from(sellPlans),
     ]);
 
-    const invited = await db
-      .select({ count: sql<number>`count(*)` })
+    const invitedRows = await db
+      .select({ walletAddress: users.walletAddress })
       .from(users)
       .where(
         and(
@@ -346,10 +346,22 @@ export async function getUserRewardsStatusFromSql(
           sql`lower(${users.walletAddress}) != ${lowerWallet}`
         )
       );
-    const invitedUsersCount = Number(invited[0]?.count || 0);
 
-    const l1Refs = allRefs.filter((r) => Number(r.level) === 1);
-    const directsCount = Math.max(l1Refs.length, invitedUsersCount);
+    const uniqueDirectWallets = new Set<string>();
+    for (const u of invitedRows) {
+      const w = String(u.walletAddress || '').trim().toLowerCase();
+      if (/^0x[a-f0-9]{40}$/.test(w) && w !== '0x0000000000000000000000000000000000000000') {
+        uniqueDirectWallets.add(w);
+      }
+    }
+    for (const r of allRefs) {
+      if (Number(r.level) !== 1) continue;
+      const w = String(r.buyerWallet || '').trim().toLowerCase();
+      if (/^0x[a-f0-9]{40}$/.test(w) && w !== '0x0000000000000000000000000000000000000000') {
+        uniqueDirectWallets.add(w);
+      }
+    }
+    const directsCount = uniqueDirectWallets.size;
     const teamVolumeUSD = Number(
       allRefs.reduce((sum, r) => sum + (Number(r.totalInvestedUSD) || 0), 0).toFixed(2)
     );

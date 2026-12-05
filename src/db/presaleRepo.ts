@@ -577,11 +577,12 @@ export async function distributeMlmUplinesInSql(params: {
           .from(sellPlans)
           .where(or(eq(sellPlans.ownerId, uplineUser.uid), sql`lower(${sellPlans.walletAddress}) = ${refLower}`)),
         db
-          .select({ count: sql<number>`count(*)` })
+          .select({ count: sql<number>`count(distinct lower(${mlmReferrals.buyerWallet}))` })
           .from(mlmReferrals)
           .where(
             and(
-              or(eq(mlmReferrals.ownerId, uplineUser.uid), sql`lower(${mlmReferrals.referrerWallet}) = ${refLower}`),
+              sql`lower(${mlmReferrals.referrerWallet}) = ${refLower}`,
+              sql`lower(${mlmReferrals.buyerWallet}) != ${refLower}`,
               eq(mlmReferrals.level, 1)
             )
           ),
@@ -764,24 +765,50 @@ export async function getUserMLMReferralsFromSql(
     ]);
 
     let unclaimed = 0;
-    const members: MLMDownlineMember[] = rows.map((row) => {
+    const memberMap = new Map<string, MLMDownlineMember & { _earliestMs: number }>();
+
+    for (const row of rows) {
       const comm = Number(row.commissionEarnedUSD) || 0;
       if (!row.claimed) unclaimed += comm;
       const created = row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt);
-      const wallet = String(row.buyerWallet || '0x0000…0000');
-      return {
-        id: row.refId,
-        wallet,
-        level: Number(row.level) || 1,
-        joinDate: created.toISOString().replace('T', ' ').substring(0, 16),
-        totalInvestedUSD: Number(row.totalInvestedUSD) || 0,
-        tokensBought: Number(row.tokensBought) || 0,
-        commissionEarnedUSD: comm,
-        status: row.status === 'pending' ? 'pending' : 'active',
-        referredBy: Number(row.level) === 1 ? 'Direct' : `Level ${row.level}`,
-        avatarSeed: wallet.charAt(2).toUpperCase() || 'U',
-      };
-    });
+      const createdMs = Number.isFinite(created.getTime()) ? created.getTime() : Date.now();
+      const wallet = String(row.buyerWallet || '0x0000…0000').trim();
+      const lvl = Number(row.level) || 1;
+      const key = `${wallet.toLowerCase()}-L${lvl}`;
+      const invested = Number(row.totalInvestedUSD) || 0;
+      const tokens = Number(row.tokensBought) || 0;
+      const rowStatus: 'active' | 'pending' = row.status === 'pending' ? 'pending' : 'active';
+
+      const prev = memberMap.get(key);
+      if (!prev) {
+        memberMap.set(key, {
+          id: `member-${wallet.toLowerCase()}-L${lvl}`,
+          wallet,
+          level: lvl,
+          joinDate: created.toISOString().replace('T', ' ').substring(0, 16),
+          totalInvestedUSD: Number(invested.toFixed(2)),
+          tokensBought: Number(tokens.toFixed(4)),
+          commissionEarnedUSD: Number(comm.toFixed(2)),
+          status: rowStatus,
+          referredBy: lvl === 1 ? 'Direct' : `Level ${lvl}`,
+          avatarSeed: wallet.charAt(2).toUpperCase() || 'U',
+          _earliestMs: createdMs,
+        });
+      } else {
+        prev.totalInvestedUSD = Number((prev.totalInvestedUSD + invested).toFixed(2));
+        prev.tokensBought = Number((prev.tokensBought + tokens).toFixed(4));
+        prev.commissionEarnedUSD = Number((prev.commissionEarnedUSD + comm).toFixed(2));
+        if (rowStatus === 'active') prev.status = 'active';
+        if (createdMs < prev._earliestMs) {
+          prev._earliestMs = createdMs;
+          prev.joinDate = created.toISOString().replace('T', ' ').substring(0, 16);
+        }
+      }
+    }
+
+    const members: MLMDownlineMember[] = Array.from(memberMap.values()).map(
+      ({ _earliestMs: _unused, ...member }) => member
+    );
 
     const claimHistory: MLMClaimRecord[] = withdrawTxRows.map((tx) => {
       const created = tx.createdAt instanceof Date ? tx.createdAt : new Date(tx.createdAt);

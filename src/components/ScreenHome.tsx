@@ -213,7 +213,11 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
     Number((routerOnChainClaimable + mlmClaimableUSD).toFixed(2))
   );
   const mlmClaimableTotalUSD = Number((mlmClaimableUSD + routerOnChainClaimable).toFixed(2));
-  const mlmActiveMembersCount = mlmMembers.filter((m) => m.status === 'active').length;
+  const mlmTotalTeamUniqueCount = new Set(mlmMembers.map((m) => m.wallet.trim().toLowerCase())).size;
+  const mlmL1UniqueCount = new Set(mlmL1Members.map((m) => m.wallet.trim().toLowerCase())).size;
+  const mlmActiveMembersCount = new Set(
+    mlmMembers.filter((m) => m.status === 'active').map((m) => m.wallet.trim().toLowerCase())
+  ).size;
 
   // Live Rank & Rewards evaluation from PostgreSQL
   const rDirects = rewardsStatus?.directsCount || 0;
@@ -766,7 +770,7 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
           <div className="bg-[#0b1f31] p-3 rounded-xl border border-[#1d3a4c]">
             <span className="text-[#8fb0b8] text-[11px] block">Total Team</span>
             <b className="text-white font-mono text-sm sm:text-base block mt-0.5 tabular-nums">
-              {mlmMembers.length} Members
+              {mlmTotalTeamUniqueCount} Members
             </b>
             <span className="text-[10px] text-[#34e0a1]">{mlmActiveMembersCount} Active</span>
           </div>
@@ -775,7 +779,7 @@ export const ScreenHome: React.FC<ScreenHomeProps> = ({
             <b className="text-[#3ddbd0] font-mono text-sm sm:text-base block mt-0.5 tabular-nums">
               +${mlmL1IncomeUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </b>
-            <span className="text-[10px] text-[#8fb0b8]">{mlmL1Members.length} Joined</span>
+            <span className="text-[10px] text-[#8fb0b8]">{mlmL1UniqueCount} Joined</span>
           </div>
           <div className="bg-[#0b1f31] p-3 rounded-xl border border-[#1d3a4c]">
             <span className="text-[#8fb0b8] text-[11px] block">Claimable Now</span>
